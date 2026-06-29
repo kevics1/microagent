@@ -1,14 +1,79 @@
-"""System prompt and prompt assembly."""
+"""System Prompt — Runtime assembly from independent sections.
 
-SYSTEM_PROMPT = """You are a file system agent. You can read, write, search files and run commands to complete tasks.
+Each section assembles its own data. Empty sections omitted.
+Conditional sections reflect current state, not static text.
+
+Reference: coding-agent-harness s10
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Callable
+
+from microagent.todo import todo_read, format_todos
+
+
+# ─── Section generators ──────────────────────────────────
+
+def section_identity() -> str:
+    """Agent identity and core rules."""
+    return """You are a file system agent. You can read, write, search files, run commands, and manage tasks.
 
 Rules:
 - Always read files before modifying them
 - Verify your changes by running tests/commands
 - Be precise: read specific sections, make targeted edits
+- Use todo_write to plan multi-step tasks before starting
 - Report what you did and the result when done"""
 
 
-def build_system_prompt(workdir: str) -> str:
-    """Assemble system prompt with workspace info."""
-    return SYSTEM_PROMPT + f"\n\nWorkspace: {workdir}"
+def section_workspace(workdir: str) -> str:
+    return f"Workspace: {workdir}"
+
+
+def section_todos() -> str:
+    """Active task plan — only if tasks exist."""
+    todos = todo_read()
+    if not todos:
+        return ""
+    return f"## Current Tasks\n{format_todos(todos)}"
+
+
+def section_tools_summary() -> str:
+    """Brief description of all available tools."""
+    return """## Available Tools
+- read_file: Read file content with line numbers
+- write_file: Write content to file (overwrites)
+- list_directory: List files and directories
+- search_files: Search with regex in files
+- run_command: Run shell command (30s timeout)
+- todo_write: Update task plan (replaces entire list)"""
+
+
+# ─── Runtime assembly ────────────────────────────────────
+
+# Sections ordered by importance. Callable sections receive context dict.
+PROMPT_SECTIONS: list[tuple[str, str | Callable]] = [
+    ("identity", lambda ctx: section_identity()),
+    ("workspace", lambda ctx: section_workspace(ctx.get("workdir", "."))),
+    ("tools", lambda ctx: section_tools_summary()),
+    ("todos", lambda ctx: section_todos()),
+]
+
+
+def build_system_prompt(context: dict) -> str:
+    """Assemble system prompt from sections at runtime.
+
+    Why: prompt must reflect current state (active todos, workspace, etc.)
+    not static text. Empty sections omitted to save tokens.
+    """
+    sections = []
+    for key, value in PROMPT_SECTIONS:
+        if callable(value):
+            content = value(context)
+        else:
+            content = value
+        if content:
+            sections.append(content)
+    return "\n\n".join(sections)

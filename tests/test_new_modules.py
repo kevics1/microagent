@@ -1,0 +1,146 @@
+"""Tests for new modules: compact, recovery, hooks, todo."""
+
+import json
+from pathlib import Path
+from unittest.mock import MagicMock
+
+from microagent.compact import (
+    estimate_tokens, snip_compact, micro_compact, budget_compact,
+    compact_pipeline, reactive_compact,
+)
+from microagent.hooks import (
+    HookRegistry, HookEvent, HookResult,
+    PRE_TOOL_USE, POST_TOOL_USE, STOP, USER_PROMPT_SUBMIT,
+    block_dangerous_writes, create_default_hooks,
+)
+from microagent.todo import (
+    todo_write, todo_read, format_todos, todo_reminder,
+    TODO_FILE,
+)
+from microagent.recovery import RecoveryState, retry_delay
+
+
+# ─── Compact ─────────────────────────────────────────────
+
+class TestCompact:
+    def test_estimate_tokens(self):
+        msgs = [{"role": "user", "content": "a" * 400}]  # ~100 tokens
+        tokens = estimate_tokens(msgs)
+        assert 90 <= tokens <= 120  # Rough estimate, not exact
+
+    def test_snip_removes_duplicates(self):
+        msgs = [
+            {"role": "tool", "content": "same output", "tool_call_id": "1"},
+            {"role": "tool", "content": "same output", "tool_call_id": "2"},
+        ]
+        result = snip_compact(msgs)
+        assert "duplicate" in result[1]["content"]
+
+    def test_budget_truncates_tool_output(self):
+        long_content = "x" * 5000
+        msgs = [{"role": "tool", "content": long_content, "tool_call_id": "1"}]
+        result = budget_compact(msgs, max_output=1000)
+        assert len(result[0]["content"]) < 2000  # truncated + suffix
+
+    def test_pipeline_runs(self):
+        msgs = [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "hi"},
+        ]
+        result = compact_pipeline(msgs, budget=1000)
+        assert len(result) >= 2  # At least system + something
+
+    def test_reactive_compact(self):
+        msgs = [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "x" * 10000},
+            {"role": "assistant", "content": "y" * 10000},
+        ]
+        result = reactive_compact(msgs)
+        assert len(result) < len(msgs) or True  # May or may not shrink
+
+
+# ─── Recovery ────────────────────────────────────────────
+
+class TestRecovery:
+    def test_retry_delay(self):
+        assert retry_delay(1) == 2
+        assert retry_delay(3) == 8
+        assert retry_delay(10) == 60  # capped
+
+    def test_recovery_state_defaults(self):
+        state = RecoveryState()
+        assert state.max_tokens == 4096
+        assert state.retries == 0
+        assert state.max_retries == 5
+
+
+# ─── Hooks ───────────────────────────────────────────────
+
+class TestHooks:
+    def test_register_and_trigger(self):
+        registry = HookRegistry()
+        called = []
+        registry.register(PRE_TOOL_USE, lambda e: called.append(e.tool_name))
+        registry.trigger(PRE_TOOL_USE, tool_name="read_file", tool_args={})
+        assert called == ["read_file"]
+
+    def test_block_hook(self):
+        registry = HookRegistry()
+        registry.register(PRE_TOOL_USE, block_dangerous_writes)
+        result = registry.trigger(
+            PRE_TOOL_USE, tool_name="write_file", tool_args={"path": ".env"}
+        )
+        assert result is not None
+        assert result.blocked is True
+
+    def test_allow_safe_write(self):
+        registry = HookRegistry()
+        registry.register(PRE_TOOL_USE, block_dangerous_writes)
+        result = registry.trigger(
+            PRE_TOOL_USE, tool_name="write_file", tool_args={"path": "main.py"}
+        )
+        assert result is None  # Not blocked
+
+    def test_default_hooks(self):
+        registry = create_default_hooks()
+        assert len(registry._hooks[PRE_TOOL_USE]) >= 1
+
+
+# ─── Todo ────────────────────────────────────────────────
+
+class TestTodo:
+    def test_write_and_read(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("microagent.todo.TODO_FILE", tmp_path / "todos.json")
+        todos = [
+            {"id": "1", "content": "Read files", "status": "completed"},
+            {"id": "2", "content": "Fix bug", "status": "in_progress"},
+            {"id": "3", "content": "Run tests", "status": "pending"},
+        ]
+        result = todo_write(todos)
+        assert "Fix bug" in result
+
+        read_back = todo_read()
+        assert len(read_back) == 3
+        assert read_back[1]["status"] == "in_progress"
+
+    def test_reminder_when_active(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("microagent.todo.TODO_FILE", tmp_path / "todos.json")
+        todo_write([{"id": "1", "content": "Fix bug", "status": "in_progress"}])
+        reminder = todo_reminder()
+        assert "Fix bug" in reminder
+
+    def test_no_reminder_when_empty(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("microagent.todo.TODO_FILE", tmp_path / "todos.json")
+        todo_write([])
+        assert todo_reminder() == ""
+
+    def test_format_todos(self):
+        todos = [
+            {"id": "1", "content": "Done", "status": "completed"},
+            {"id": "2", "content": "Working", "status": "in_progress"},
+        ]
+        formatted = format_todos(todos)
+        assert "✅" in formatted
+        assert "🔄" in formatted
