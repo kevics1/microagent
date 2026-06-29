@@ -4,7 +4,7 @@
 从0构建最小文件系统Agent，能自主读取项目→定位bug→修复→验证。学习Agent工程核心循环。
 
 ## 架构
-单文件agent.py，核心是while True循环：LLM调用→判断tool_calls→执行→追加结果→继续。
+src-layout包结构，核心是agent.py中while True循环：LLM调用→判断tool_calls→执行→追加结果→继续。
 
 ## 技术栈
 | 组件 | 选择 | 理由 |
@@ -13,21 +13,23 @@
 | LLM调用 | OpenAI SDK | 标准化，不藏魔法 |
 | 工具定义 | Function Calling | 生产级方案 |
 | 流式 | SDK streaming | 实时显示思考过程 |
+| 包管理 | pyproject.toml + src-layout | 现代Python标准 |
 
 ## 核心数据结构
 - messages: OpenAI chat format (system/user/assistant/tool)
-- TOOL_HANDLERS: dict[str, Callable] — 工具名→执行函数
+- TOOL_HANDLERS: dict[str, Callable] — 工具名→执行函数（closure注入workdir）
 - TOOLS: list[dict] — OpenAI Function Calling JSON Schema
 
 ## 开发规范
-- 函数≤50行，文件≤500行（V0.1单文件例外）
+- 函数≤50行，文件≤300行
 - Conventional Commits: feat/fix/refactor/docs/test/chore
 - 注释写"为什么"，不写"做什么"
 - 魔法数字提取为常量
 
 ## 关键命令
-- 运行: `python agent.py --task "任务描述" --dir ./workspace`
-- 依赖: `pip install openai`
+- 运行: `microagent --task "任务描述" --dir ./workspace`
+- 测试: `pytest tests/ -v`
+- 安装: `pip install -e .`
 
 ## 不做的事
 - Multi-Agent编排

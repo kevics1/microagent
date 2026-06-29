@@ -18,10 +18,9 @@ def test_multiply():
 
 def test_divide():
     assert divide(10, 2) == 5.0
-    # This should not crash:
     try:
         divide(1, 0)
-        assert False, "Should have raised ZeroDivisionError or returned None"
+        assert False, "Should have raised ZeroDivisionError"
     except ZeroDivisionError:
         pass  # Bug: currently crashes instead of handling gracefully
 
