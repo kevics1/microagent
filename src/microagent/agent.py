@@ -175,31 +175,37 @@ def agent_loop(
     ui.error(f"Reached max turns ({MAX_TURNS})")
 
 
-def handle_command(cmd: str, mode: str, ui: PlainUI | RichUI) -> str | None:
-    """Handle slash commands. Returns new mode or None to exit."""
-    cmd = cmd.strip().lower()
+def handle_command(user_input: str, mode: str, ui: PlainUI | RichUI) -> tuple[str | None, str | None]:
+    """Handle slash commands. Returns (new_mode_or_None, remaining_text_or_None).
+
+    remaining_text is the part after the command, e.g. "/plan 你能干什么" → "你能干什么".
+    If no remaining text, returns None for the second element.
+    """
+    parts = user_input.strip().split(None, 1)
+    cmd = parts[0].lower()
+    rest = parts[1] if len(parts) > 1 else None
 
     if cmd == "/plan":
         ui.error("Switched to PLAN mode (read-only)")
-        return PLAN
+        return PLAN, rest
     elif cmd == "/act":
         ui.error("Switched to ACT mode (full access)")
-        return ACT
+        return ACT, rest
     elif cmd == "/status":
         todos = todo_read()
         ui.error(f"Mode: {mode.upper()} | Todos: {len(todos)} tasks")
         if todos:
             ui.error(format_todos(todos))
-        return mode
+        return mode, rest
     elif cmd == "/help":
         for k, v in COMMANDS.items():
             ui.error(f"  {k:8s} {v}")
-        return mode
+        return mode, rest
     elif cmd == "/quit":
-        return None
+        return None, rest
     else:
         ui.error(f"Unknown command: {cmd}. Type /help for commands.")
-        return mode
+        return mode, rest
 
 
 def run_session(client: OpenAI, model: str, workdir: Path, ui: PlainUI | RichUI) -> None:
@@ -220,13 +226,16 @@ def run_session(client: OpenAI, model: str, workdir: Path, ui: PlainUI | RichUI)
 
         # Handle slash commands
         if user_input.strip().startswith("/"):
-            result = handle_command(user_input.strip(), mode, ui)
-            if result is None:
+            new_mode, rest = handle_command(user_input.strip(), mode, ui)
+            if new_mode is None:
                 break
-            mode = result
-            # Rebuild system prompt with new mode
+            mode = new_mode
             messages[0] = {"role": "system", "content": build_system_prompt({"workdir": str(workdir), "mode": mode})}
-            continue
+            # If command had trailing text, treat it as user input
+            if rest:
+                user_input = rest
+            else:
+                continue
 
         # Normal task input
         hooks = create_default_hooks()
@@ -263,6 +272,10 @@ def main():
     initial_mode = PLAN if args.plan else ACT
 
     if args.task:
+        if args.task.lstrip().startswith("/"):
+            ui.error("Slash commands (like /plan) are for interactive mode only.")
+            ui.error("Use --plan flag instead: microagent --plan -t \"your task\"")
+            sys.exit(1)
         ui.header(str(workdir), args.task, args.model)
         messages = [
             {"role": "system", "content": build_system_prompt({"workdir": str(workdir), "mode": initial_mode})},
