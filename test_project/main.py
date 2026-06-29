@@ -14,13 +14,13 @@ def multiply(a, b):
 
 
 def divide(a, b):
-    # Bug: no zero-division check
+    if b == 0:
+        raise ZeroDivisionError("Cannot divide by zero")
     return a / b
 
 
 def power(base, exp):
-    # Bug: wrong operator, should be ** not *
-    return base * exp
+    return base ** exp
 
 
 def factorial(n):
@@ -28,8 +28,7 @@ def factorial(n):
         raise ValueError("Negative number")
     if n == 0:
         return 1
-    # Bug: off-by-one, should be range(1, n+1)
     result = 1
-    for i in range(1, n):
+    for i in range(1, n + 1):
         result *= i
     return result
