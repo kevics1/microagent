@@ -148,3 +148,9 @@
 {"ts": 1782739949.2326622, "event": "PostToolUse", "tool": "read_file", "args_keys": ["path"]}
 {"ts": 1782739949.248973, "event": "PreToolUse", "tool": "nonexistent_tool", "args_keys": []}
 {"ts": 1782739949.2521222, "event": "PostToolUse", "tool": "nonexistent_tool", "args_keys": []}
+{"ts": 1782739994.8416603, "event": "PreToolUse", "tool": "memory_write", "args_keys": ["filename", "content"]}
+{"ts": 1782739994.845008, "event": "PostToolUse", "tool": "memory_write", "args_keys": ["filename", "content"]}
+{"ts": 1782740140.9661942, "event": "PreToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782740140.967194, "event": "PostToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782740140.978283, "event": "PreToolUse", "tool": "nonexistent_tool", "args_keys": []}
+{"ts": 1782740140.9792848, "event": "PostToolUse", "tool": "nonexistent_tool", "args_keys": []}

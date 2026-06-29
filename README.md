@@ -27,7 +27,7 @@ cp .env.example .env
 
 ```ini
 # 必需
-OPENAI_API_KEY=sk-your-key-here
+OPENAI_API_KEY=***
 
 # 可选 — 用兼容API时修改
 OPENAI_BASE_URL=http://localhost:20128/v1
@@ -65,23 +65,17 @@ export DEFAULT_MODEL="gpt-4o"                        # 可选
 microagent -t "任务描述" -d ./项目目录
 ```
 
+**示例：Plan模式分析**
+
+```bash
+microagent --plan -t "Analyze the project for bugs" -d ./examples/test_project
+```
+
 **示例：修复bug**
 
 ```bash
 microagent -t "Read the project, find and fix all bugs, then run tests" \
            -d ./examples/test_project
-```
-
-**示例：代码审查**
-
-```bash
-microagent -t "Review auth.py for security issues" -d ./my-project
-```
-
-**示例：添加功能**
-
-```bash
-microagent -t "Add --verbose flag with debug logging" -d ./my-project
 ```
 
 ### 交互模式
@@ -92,27 +86,30 @@ microagent -t "Add --verbose flag with debug logging" -d ./my-project
 microagent -d ./my-project
 ```
 
-运行效果：
+交互模式命令：
+
+| 命令 | 功能 |
+|------|------|
+| `/plan` | 切换到Plan模式（只读） |
+| `/act` | 切换到Act模式（完整权限） |
+| `/compact` | 主动压缩上下文 |
+| `/status` | 显示模式、token数、TODO |
+| `/help` | 显示所有命令 |
+| `/quit` | 退出 |
+
+**工作流**：
 
 ```
-🤖 MicroAgent
-════════════════════════════════════════════════════════════
-Type a new task or press Enter to exit
+💬 You [act]: /plan 你能干什么
+⚠️ Switched to PLAN mode (read-only)
+(Agent只读取和分析...)
 
-💬 You: read main.py and explain what it does
-(Agent执行并回答...)
+💬 You [plan]: /act
+⚠️ Switched to ACT mode (full access)
 
-💬 You: add error handling to the divide function
-(Agent记住上文，继续修改...)
-
-💬 You: run the tests
-(Agent执行测试...)
-
-💬 You: (按Enter退出)
-✅ Done
+💬 You [act]: /compact
+Compacted: 6500 → 2100 tokens
 ```
-
-对话历史保留，Agent能记住之前的操作和上下文。
 
 ### 指定模型
 
@@ -133,67 +130,44 @@ DEFAULT_MODEL=gh/gpt-4o-2024-11-20
 | `--task` | `-t` | ❌ | — | 任务描述。不传则进入交互模式 |
 | `--dir` | `-d` | ❌ | `.` (当前目录) | Agent的工作目录 |
 | `--model` | `-m` | ❌ | `DEFAULT_MODEL` 或 `gpt-4o-mini` | 模型名称 |
-
----
-
-## 运行过程解读
-
-```
-🤖 MicroAgent                          ← 启动面板
-📁 Workspace: /path/to/project
-🎯 Task: find and fix bugs
-════════════════════════════════════════════════════════════
-
-🔧 list_directory({"path": "."})       ← Agent调用工具
-📋 main.py  test_main.py              ← 工具返回结果
-
-────────── Turn 2 ──────────           ← 第2轮LLM调用
-
-🔧 read_file({"path": "main.py"})     ← 读文件
-📋 File: main.py (35 lines...)        ← 文件内容
-
-🔧 write_file({"path": "main.py"})    ← 写文件
-📋 Wrote 28 lines to main.py
-
-────────── Turn 4 ──────────
-
-🔧 run_command({"command": "pytest"}) ← 执行命令
-📋 6 passed in 0.03s                  ← 命令输出
-
-════════════════════════════════════════════════════════════
-✅ Done                                ← 完成
-```
-
-| 符号 | 含义 |
-|------|------|
-| `🔧` | Agent调用的工具名和参数 |
-| `📋` | 工具返回的结果（截断显示） |
-| `🔄 Turn N` | 第N轮LLM调用 |
-| 流式文本 | Agent的思考过程，实时输出 |
-| `💬 You:` | 交互模式下的用户输入提示 |
+| `--plan` | | ❌ | | Plan模式启动（只读） |
 
 ---
 
 ## 工具
 
-Agent拥有6个工具（5个文件操作 + 1个任务管理）：
+Agent拥有9个工具：
 
-| 工具 | 功能 | 参数 | 示例 |
-|------|------|------|------|
-| `read_file` | 读文件（带行号） | `path`, `offset?`, `limit?` | `read_file(path="main.py", offset=10)` |
-| `write_file` | 写文件（覆盖） | `path`, `content` | `write_file(path="main.py", content="...")` |
-| `list_directory` | 列目录 | `path?`, `recursive?` | `list_directory(path="src", recursive=true)` |
-| `search_files` | 正则搜索 | `pattern`, `path?` | `search_files(pattern="def divide")` |
-| `run_command` | 执行命令 | `command` | `run_command(command="pytest -v")` |
-| `todo_write` | 更新任务计划 | `todos` | `todo_write(todos=[{id, content, status}])` |
+| 工具 | 功能 | 参数 |
+|------|------|------|
+| `read_file` | 读文件（带行号） | `path`, `offset?`, `limit?` |
+| `write_file` | 写文件（覆盖） | `path`, `content` |
+| `list_directory` | 列目录 | `path?`, `recursive?` |
+| `search_files` | 正则搜索 | `pattern`, `path?` |
+| `run_command` | 执行命令 | `command` |
+| `todo_write` | 更新任务计划 | `todos` |
+| `memory_write` | 保存持久记忆 | `filename`, `content` |
+| `memory_read` | 读取记忆 | `filename?` |
+| `skill_list` | 列出可用技能 | — |
+| `skill_load` | 加载技能内容 | `name` |
+| `subagent_spawn` | 派生子Agent执行子任务 | `task` |
 
 ---
 
 ## 核心机制
 
+### 🔄 Plan/Act 模式切换
+
+| 模式 | 读取 | 写入 | 执行命令 |
+|------|------|------|----------|
+| **PLAN** | ✅ | ⛔ | 只读命令(ls/cat/git status) |
+| **ACT** | ✅ | ✅ | ✅ 全部 |
+
+双强制：system prompt告知限制 + 代码层硬拦截。
+
 ### 🔄 Context Compact（上下文压缩）
 
-长对话自动压缩，防止token超限。4层管线按成本递增运行：
+4层管线按成本递增运行，还支持 `/compact` 主动压缩：
 
 | 层 | 方法 | 成本 | 做什么 |
 |---|------|------|--------|
@@ -202,21 +176,36 @@ Agent拥有6个工具（5个文件操作 + 1个任务管理）：
 | 3 | Budget | 免费 | 截断工具输出 |
 | 4 | LLM Summary | 昂贵 | 摘要历史对话 |
 
-还有 **Reactive Compact**（紧急压缩）——当LLM返回prompt_too_long时触发，更激进的截断+摘要。
+### 🧠 Memory（跨会话记忆）
+
+- 存储：`.microagent/memory/*.md` 文件
+- 索引：自动构建（文件名 + 首行摘要）
+- 选取：LLM-select（非embedding），模型从索引选相关记忆
+- 提取：会话结束后自动提取值得记住的事实
+- 合并：超50个文件时LLM自动合并相关记忆
+
+### 🤖 Subagent（子Agent委派）
+
+3条规则：
+1. **独立上下文** — 新建`messages[]`，不泄露父会话
+2. **只返回结论** — 中间过程丢弃
+3. **禁止递归** — 子Agent不能再spawn
+
+### 🧩 Skills（可复用知识）
+
+两级加载：
+1. **Catalog** — system prompt注入（name + 描述，~100 token/skill）
+2. **On-demand** — `skill_load(name)` 按需加载完整内容
 
 ### 🛡️ Error Recovery（错误恢复）
 
-3条自动恢复路径，Agent不会因API错误崩溃：
-
 | 错误 | 策略 | 降级 |
 |------|------|------|
-| `max_tokens` 达上限 | 自动翻倍max_tokens | 请求模型继续 |
-| prompt过长 | 触发reactive compact | 减少保留轮数 |
-| 429/超时 | 指数退避重试(2^n秒) | 5次失败后切换fallback模型 |
+| `max_tokens` 达上限 | 自动翻倍 | 请求模型继续 |
+| prompt过长 | reactive compact | 减少保留轮数 |
+| 429/超时 | 指数退避(2^n秒) | 5次失败后切换fallback模型 |
 
 ### 🪝 Hooks（生命周期钩子）
-
-4个事件点，可扩展Agent行为而不修改核心循环：
 
 | 事件 | 触发时机 | 用途 |
 |------|----------|------|
@@ -225,30 +214,24 @@ Agent拥有6个工具（5个文件操作 + 1个任务管理）：
 | `PostToolUse` | 工具执行后 | 日志、通知 |
 | `Stop` | 循环结束时 | 统计、清理 |
 
-内置钩子：
-- **block_dangerous_writes** — 阻止写入`.env`、`credentials`等敏感文件
-- **log_tool_call** — 审计日志写入`.microagent/log.jsonl`
-
 ### 📋 Todo/Plan（任务计划）
 
-Agent可创建和管理任务计划，多步骤任务不迷路：
+- 整体替换式写入，强制模型维护连贯计划
+- Nag Reminder每轮注入，防止任务漂移
 
-- `todo_write` 工具：整体替换式写入，强制模型维护连贯计划
-- **Nag Reminder**：每轮LLM调用前注入提醒，防止任务漂移
-- 状态：`pending` → `in_progress` → `completed`
+### 🧩 Dynamic System Prompt
 
-### 🧩 Dynamic System Prompt（动态提示组装）
-
-System Prompt不再写死，运行时从独立section组装：
+运行时从独立section组装，空section省略：
 
 | Section | 来源 | 动态？ |
 |---------|------|--------|
 | identity | 固定规则 | ❌ |
 | workspace | 当前目录 | ✅ |
+| mode | Plan/Act | ✅ |
+| memories | 记忆索引 | ✅ |
+| skills | 技能目录 | ✅ |
 | tools | 工具描述 | ❌ |
 | todos | 任务计划 | ✅ 每轮刷新 |
-
-空section自动省略，节省token。
 
 ---
 
@@ -259,21 +242,10 @@ System Prompt不再写死，运行时从独立section组装：
 | **路径隔离** | 文件操作限制在 `--dir` 内，禁止 `../../etc/passwd` 逃逸 |
 | **命令过滤** | 阻止 `rm -rf /`、`mkfs`、`dd if=` 等危险命令 |
 | **敏感文件保护** | Hooks阻止写入`.env`、`credentials`、`secret`等文件 |
+| **Plan模式** | 只读+代码层硬拦截，双强制保护 |
 | **输出截断** | 工具结果超过10000字符自动截断 |
 | **循环保护** | 最多30轮tool调用，防止无限循环 |
 | **命令超时** | shell命令30秒超时自动终止 |
-
----
-
-## 界面
-
-自动选择最佳显示方式：
-
-| 环境 | 界面 |
-|------|------|
-| 终端 + Rich已装 | **Rich TUI** — 面板、颜色、Markdown渲染 |
-| 终端 + Rich未装 | **纯文本** — emoji + 分隔线 |
-| 管道/重定向 | **纯文本** — 无交互提示 |
 
 ---
 
@@ -290,11 +262,15 @@ pytest tests/ -v
 ```
 harness/
 ├── src/microagent/          # 核心包
-│   ├── agent.py             # Agent Loop + CLI入口
+│   ├── agent.py             # Agent Loop + CLI入口 + 交互模式
 │   ├── compact.py           # 4层上下文压缩管线
 │   ├── recovery.py          # 3条错误恢复路径
 │   ├── hooks.py             # 4个生命周期钩子
 │   ├── todo.py              # 状态化TODO + nag提醒
+│   ├── memory.py            # 跨会话记忆 + LLM-select
+│   ├── skills.py            # 两级技能加载
+│   ├── subagent.py          # 子Agent委派
+│   ├── modes.py             # Plan/Act模式定义
 │   ├── safety.py            # 路径安全校验
 │   ├── stream.py            # 流式响应收集
 │   ├── prompt.py            # 动态System Prompt组装
@@ -304,7 +280,7 @@ harness/
 │       ├── file_ops.py      # read/write/list
 │       ├── search.py        # search_files
 │       └── shell.py         # run_command
-├── tests/                   # 单元测试 (36 tests)
+├── tests/                   # 单元测试 (75 tests)
 ├── examples/test_project/   # 演示用bug项目
 ├── docs/                    # 需求+设计文档
 ├── .env.example             # 配置模板
@@ -324,12 +300,13 @@ while True:
     if no tool_calls → stop hooks, return
     for tc in tool_calls:
         pre_tool_use hooks        # s04: 可阻止危险操作
+        plan_mode check           # s03: Plan模式拦截写操作
         execute tool
         post_tool_use hooks       # s04: 日志/通知
         append result
 ```
 
-对应 coding-agent-harness s01(loop) + s02(tools) + s04(hooks) + s05(todo) + s08(compact) + s11(recovery)。
+对应 coding-agent-harness s01-s11 + s06 + s07 + s09。
 
 ---
 
@@ -339,7 +316,7 @@ while True:
 |------|------|------|
 | **Phase 1** | Loop + Tools + Permission | ✅ |
 | **Phase 2** | Compact + Recovery + Hooks + Todo | ✅ |
-| **Phase 3** | Memory + Skills + Dynamic Prompt | ✅ (prompt) / 🔜 (memory, skills) |
+| **Phase 3** | Memory + Skills + Subagent + Dynamic Prompt + Modes | ✅ |
 | **Phase 4** | Task System + Background + Cron | 🔜 |
 | **Phase 5** | Teams + Protocols + Autonomous + Worktree | 🔜 |
 | **Phase 6** | MCP Plugin | 🔜 |
