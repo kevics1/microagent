@@ -4,6 +4,7 @@ import json
 from unittest.mock import MagicMock, patch
 
 from microagent.agent import agent_loop
+from microagent.ui import PlainUI
 
 
 def _make_chunk(content=None, tool_calls=None):
@@ -38,9 +39,10 @@ class TestAgentLoop:
         stream = [_make_chunk(content="Hello!")]
         client.chat.completions.create.return_value = stream
 
+        ui = PlainUI()
         messages = [{"role": "user", "content": "hi"}]
         handlers = {}
-        agent_loop(client, "test-model", messages, [], handlers)
+        agent_loop(client, "test-model", messages, [], handlers, ui=ui)
 
         assert len(messages) == 2
         assert messages[1]["role"] == "assistant"
@@ -59,9 +61,10 @@ class TestAgentLoop:
 
         client.chat.completions.create.side_effect = [stream1, stream2]
 
+        ui = PlainUI()
         handlers = {"read_file": MagicMock(return_value="file content")}
         messages = [{"role": "user", "content": "read a.py"}]
-        agent_loop(client, "test-model", messages, [], handlers)
+        agent_loop(client, "test-model", messages, [], handlers, ui=ui)
 
         # messages: user → assistant(tool_calls) → tool(result) → assistant(text)
         assert len(messages) == 4
@@ -72,7 +75,7 @@ class TestAgentLoop:
         assert messages[3]["role"] == "assistant"
         assert messages[3]["content"] == "Done!"
 
-    def test_unknown_tool_returns_error(self, capsys):
+    def test_unknown_tool_returns_error(self):
         """Agent should handle unknown tool gracefully."""
         client = MagicMock()
 
@@ -82,8 +85,9 @@ class TestAgentLoop:
 
         client.chat.completions.create.side_effect = [stream1, stream2]
 
+        ui = PlainUI()
         handlers = {}
         messages = [{"role": "user", "content": "test"}]
-        agent_loop(client, "test-model", messages, [], handlers)
+        agent_loop(client, "test-model", messages, [], handlers, ui=ui)
 
         assert "Unknown tool" in messages[2]["content"]

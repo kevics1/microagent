@@ -67,7 +67,16 @@ microagent -t "Read the project, find and fix all bugs, then run tests to verify
            -m gpt-4o
 ```
 
-**示例2：用本地代理 + Claude模型**
+**示例2：交互模式（不传--task）**
+```bash
+microagent -d ./my-project
+# 进入交互模式，可以连续给多个任务
+# 💬 You: read main.py and explain it
+# 💬 You: add error handling to the divide function
+# 💬 You: (按Enter退出)
+```
+
+**示例3：用本地代理 + Claude模型**
 ```bash
 export OPENAI_BASE_URL="http://localhost:20128/v1"
 microagent -t "重构utils.py，提取重复逻辑为公共函数" \
@@ -76,12 +85,6 @@ microagent -t "重构utils.py，提取重复逻辑为公共函数" \
 ```
 
 **示例3：代码审查**
-```bash
-microagent -t "Read src/auth.py and review for security issues" \
-           -d ./my-project
-```
-
-**示例4：添加功能**
 ```bash
 microagent -t "Add a --verbose flag to the CLI that enables debug logging" \
            -d ./my-project

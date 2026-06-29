@@ -3,7 +3,7 @@ name = "microagent"
 version = "0.1.0"
 description = "Minimal file-system agent — learn Agent engineering from scratch"
 requires-python = ">=3.10"
-dependencies = ["openai>=1.0"]
+dependencies = ["openai>=1.0", "rich>=13.0"]
 
 [project.scripts]
 microagent = "microagent.agent:main"

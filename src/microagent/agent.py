@@ -17,6 +17,7 @@ from openai import OpenAI
 from microagent.prompt import build_system_prompt
 from microagent.stream import collect_stream
 from microagent.tools import TOOLS, build_tool_handlers
+from microagent.ui import PlainUI, RichUI, create_ui
 
 MAX_TURNS = 30  # Prevent infinite loop
 MAX_OUTPUT = 10000  # Truncate tool results
@@ -36,10 +37,8 @@ def load_dotenv() -> None:
                     continue
                 key, _, value = line.partition("=")
                 key, value = key.strip(), value.strip()
-                # Strip quotes
                 if value and value[0] == value[-1] in ('"', "'"):
                     value = value[1:-1]
-                # Env vars take precedence over .env
                 if key and key not in os.environ:
                     os.environ[key] = value
             return
@@ -51,13 +50,15 @@ def agent_loop(
     messages: list,
     tools: list,
     handlers: dict,
+    ui: PlainUI | RichUI | None = None,
 ) -> None:
     """Core loop: LLM call → check tool_calls → execute → append → continue."""
+    if ui is None:
+        ui = PlainUI()
+
     for turn in range(MAX_TURNS):
         if turn > 0:
-            print(f"\n{'─' * 60}")
-            print(f"🔄 Turn {turn + 1}")
-            print(f"{'─' * 60}")
+            ui.turn(turn + 1)
 
         # 1. Call LLM (streaming)
         stream = client.chat.completions.create(
@@ -67,8 +68,10 @@ def agent_loop(
             stream=True,
         )
 
-        # 2. Collect response
-        tool_calls, text_content = collect_stream(stream)
+        # 2. Collect response — stream tokens through UI
+        tool_calls, text_content = collect_stream(stream, on_token=ui.stream_token)
+        if text_content:
+            ui.stream_end()
 
         # 3. Append assistant message
         assistant_msg = {"role": "assistant", "content": text_content if text_content else None}
@@ -91,7 +94,7 @@ def agent_loop(
             except json.JSONDecodeError:
                 fn_args = {}
 
-            print(f"\n🔧 {fn_name}({json.dumps(fn_args, ensure_ascii=False)[:200]})")
+            ui.tool_call(fn_name, fn_args)
 
             if fn_name in handlers:
                 try:
@@ -104,7 +107,7 @@ def agent_loop(
             if len(result) > MAX_OUTPUT:
                 result = result[:MAX_OUTPUT] + f"\n... (truncated, {len(result)} chars total)"
 
-            print(f"📋 {result[:300]}{'...' if len(result) > 300 else ''}")
+            ui.tool_result(result)
 
             messages.append(
                 {
@@ -114,14 +117,33 @@ def agent_loop(
                 }
             )
 
-    print(f"\n⚠️ Reached max turns ({MAX_TURNS})")
+    ui.error(f"Reached max turns ({MAX_TURNS})")
+
+
+def run_session(client: OpenAI, model: str, workdir: Path, ui: PlainUI | RichUI) -> None:
+    """Run an interactive session — user can give multiple tasks in sequence."""
+    handlers = build_tool_handlers(workdir)
+    messages = [
+        {"role": "system", "content": build_system_prompt(str(workdir))},
+    ]
+
+    while True:
+        # Get task from user
+        task = ui.prompt_input()
+        if not task.strip():
+            break
+
+        messages.append({"role": "user", "content": task})
+        agent_loop(client, model, messages, TOOLS, handlers, ui)
+
+    ui.done()
 
 
 def main():
     load_dotenv()
 
     parser = argparse.ArgumentParser(description="MicroAgent — minimal file-system agent")
-    parser.add_argument("--task", "-t", required=True, help="Task description")
+    parser.add_argument("--task", "-t", default=None, help="Task description (omit for interactive mode)")
     parser.add_argument("--dir", "-d", default=".", help="Workspace directory (default: .)")
     default_model = os.environ.get("DEFAULT_MODEL", "gpt-4o-mini")
     parser.add_argument("--model", "-m", default=default_model, help=f"Model name (default: {default_model})")
@@ -132,23 +154,25 @@ def main():
         print(f"Error: Directory not found: {workdir}")
         sys.exit(1)
 
-    print(f"🤖 MicroAgent")
-    print(f"📁 Workspace: {workdir}")
-    print(f"🎯 Task: {args.task}")
-    print(f"🧠 Model: {args.model}")
-    print(f"{'═' * 60}")
+    ui = create_ui()
 
-    handlers = build_tool_handlers(workdir)
-    messages = [
-        {"role": "system", "content": build_system_prompt(str(workdir))},
-        {"role": "user", "content": args.task},
-    ]
+    client = OpenAI()
 
-    client = OpenAI()  # Reads OPENAI_API_KEY, OPENAI_BASE_URL from env
-    agent_loop(client, args.model, messages, TOOLS, handlers)
-
-    print(f"\n{'═' * 60}")
-    print("✅ Done")
+    if args.task:
+        # Single-task mode (backward compatible)
+        ui.header(str(workdir), args.task, args.model)
+        handlers = build_tool_handlers(workdir)
+        messages = [
+            {"role": "system", "content": build_system_prompt(str(workdir))},
+            {"role": "user", "content": args.task},
+        ]
+        agent_loop(client, args.model, messages, TOOLS, handlers, ui)
+        ui.done()
+    else:
+        # Interactive mode
+        ui.header(str(workdir), "(interactive)", args.model)
+        ui.interactive_hint()
+        run_session(client, args.model, workdir, ui)
 
 
 if __name__ == "__main__":

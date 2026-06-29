@@ -6,9 +6,18 @@ each chunk contains only a delta fragment, must be assembled by index.
 
 from __future__ import annotations
 
+from typing import Callable
 
-def collect_stream(stream) -> tuple[list[dict], str]:
+
+def collect_stream(
+    stream,
+    on_token: Callable[[str], None] | None = None,
+) -> tuple[list[dict], str]:
     """Collect tool_calls and text content from a streaming response.
+
+    Args:
+        stream: OpenAI streaming response iterator.
+        on_token: Callback for each streamed text token. If None, prints to stdout.
 
     Returns:
         (tool_calls, text_content) where tool_calls is a list of
@@ -24,7 +33,10 @@ def collect_stream(stream) -> tuple[list[dict], str]:
 
         if delta.content:
             text_parts.append(delta.content)
-            print(delta.content, end="", flush=True)
+            if on_token:
+                on_token(delta.content)
+            else:
+                print(delta.content, end="", flush=True)
 
         if delta.tool_calls:
             for tc_delta in delta.tool_calls:
@@ -40,7 +52,7 @@ def collect_stream(stream) -> tuple[list[dict], str]:
                         tool_call_deltas[idx]["arguments"] += tc_delta.function.arguments
 
     text_content = "".join(text_parts)
-    if text_content:
+    if text_content and not on_token:
         print()  # newline after streamed text
 
     tool_calls = []
