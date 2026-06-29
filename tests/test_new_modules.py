@@ -24,6 +24,7 @@ from microagent.memory import (
     memory_dir, build_memory_handlers, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA,
 )
 from microagent.recovery import RecoveryState, retry_delay
+from microagent.subagent import SUBAGENT_SPAWN_SCHEMA
 
 
 # ─── Modes ───────────────────────────────────────────────
@@ -299,3 +300,31 @@ class TestMemoryHandlers:
     def test_schemas_defined(self):
         assert MEMORY_WRITE_SCHEMA["function"]["name"] == "memory_write"
         assert MEMORY_READ_SCHEMA["function"]["name"] == "memory_read"
+
+
+# ─── Subagent ────────────────────────────────────────────
+
+class TestSubagent:
+    def test_schema_defined(self):
+        assert SUBAGENT_SPAWN_SCHEMA["function"]["name"] == "subagent_spawn"
+        params = SUBAGENT_SPAWN_SCHEMA["function"]["parameters"]["required"]
+        assert "task" in params
+
+    def test_extract_final_text(self):
+        from microagent.subagent import _extract_final_text
+        msgs = [
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "Let me check"},
+            {"role": "tool", "content": "result"},
+            {"role": "assistant", "content": "The answer is 42"},
+        ]
+        assert _extract_final_text(msgs) == "The answer is 42"
+
+    def test_extract_final_text_no_assistant(self):
+        from microagent.subagent import _extract_final_text
+        msgs = [{"role": "user", "content": "hello"}]
+        assert "no text output" in _extract_final_text(msgs)
+
+    def test_max_turns_constant(self):
+        from microagent.subagent import MAX_SUBAGENT_TURNS
+        assert MAX_SUBAGENT_TURNS <= 20  # Reasonable cap

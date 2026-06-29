@@ -28,6 +28,7 @@ from microagent.modes import PLAN, ACT, is_read_only_command
 from microagent.prompt import build_system_prompt
 from microagent.recovery import RecoveryState, call_llm_with_recovery
 from microagent.stream import collect_stream
+from microagent.subagent import SUBAGENT_SPAWN_SCHEMA, build_subagent_handler
 from microagent.todo import todo_reminder, todo_write_handler, TODO_TOOL_SCHEMA, todo_read, format_todos
 from microagent.tools import TOOLS, build_tool_handlers
 from microagent.ui import PlainUI, RichUI, create_ui
@@ -237,7 +238,8 @@ def run_session(client: OpenAI, model: str, workdir: Path, ui: PlainUI | RichUI)
     handlers = build_tool_handlers(workdir)
     handlers["todo_write"] = todo_write_handler
     handlers.update(build_memory_handlers(workdir))
-    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA]
+    handlers.update(build_subagent_handler(client, model, workdir))
+    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA]
 
     mode = ACT
     messages = [
@@ -294,7 +296,8 @@ def main():
     handlers = build_tool_handlers(workdir)
     handlers["todo_write"] = todo_write_handler
     handlers.update(build_memory_handlers(workdir))
-    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA]
+    handlers.update(build_subagent_handler(client, args.model, workdir))
+    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA]
 
     initial_mode = PLAN if args.plan else ACT
 

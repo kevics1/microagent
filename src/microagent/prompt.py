@@ -56,7 +56,8 @@ def section_tools_summary() -> str:
 - run_command: Run shell command (30s timeout)
 - todo_write: Update task plan (replaces entire list)
 - memory_write: Save durable fact to memory for future sessions
-- memory_read: Read memory files or list all memories"""
+- memory_read: Read memory files or list all memories
+- subagent_spawn: Spawn isolated subagent for a sub-task (returns conclusion only)"""
 
 
 def section_memories(memories: str) -> str:
