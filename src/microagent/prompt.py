@@ -62,7 +62,11 @@ def section_tools_summary() -> str:
 - skill_list: List available skills
 - skill_load: Load full skill content on demand
 - bg_list: List running background tasks
-- bg_kill: Cancel a background task"""
+- bg_kill: Cancel a background task
+- task_create: Create a persistent task with optional dependencies
+- task_list: List all tasks with status
+- task_claim: Claim a pending task (set in_progress)
+- task_complete: Mark an in_progress task as completed"""
 
 
 def section_memories(memories: str) -> str:

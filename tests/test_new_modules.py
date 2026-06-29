@@ -34,6 +34,12 @@ from microagent.background import (
     collect_background_results, format_notifications, list_active_tasks,
     kill_background_task, BackgroundTask, _active_tasks,
 )
+from microagent.tasks import (
+    create_task, load_task, list_tasks, save_task, claim_task,
+    complete_task, delete_task, can_start, format_task, format_tasks,
+    tasks_dir, build_task_handlers, Task,
+    TASK_CREATE_SCHEMA, TASK_LIST_SCHEMA, TASK_CLAIM_SCHEMA, TASK_COMPLETE_SCHEMA,
+)
 
 
 # ─── Modes ───────────────────────────────────────────────
@@ -455,3 +461,110 @@ class TestBackground:
     def test_kill_nonexistent(self):
         result = kill_background_task("bg_nope")
         assert "not found" in result
+
+
+# ─── Task System ─────────────────────────────────────────
+
+class TestTasks:
+    def test_create_and_load(self, tmp_path):
+        task_id = create_task(tmp_path, "Fix bug in auth")
+        task = load_task(tmp_path, task_id)
+        assert task is not None
+        assert task.subject == "Fix bug in auth"
+        assert task.status == "pending"
+
+    def test_list_tasks(self, tmp_path):
+        create_task(tmp_path, "Task A")
+        create_task(tmp_path, "Task B")
+        tasks = list_tasks(tmp_path)
+        assert len(tasks) == 2
+
+    def test_claim_task(self, tmp_path):
+        task_id = create_task(tmp_path, "Do thing")
+        result = claim_task(tmp_path, task_id)
+        assert "Claimed" in result
+        task = load_task(tmp_path, task_id)
+        assert task.status == "in_progress"
+
+    def test_complete_task(self, tmp_path):
+        task_id = create_task(tmp_path, "Do thing")
+        claim_task(tmp_path, task_id)
+        result = complete_task(tmp_path, task_id)
+        assert "Completed" in result
+        task = load_task(tmp_path, task_id)
+        assert task.status == "completed"
+
+    def test_cannot_claim_completed(self, tmp_path):
+        task_id = create_task(tmp_path, "Done deal")
+        claim_task(tmp_path, task_id)
+        complete_task(tmp_path, task_id)
+        result = claim_task(tmp_path, task_id)
+        assert "not claimable" in result
+
+    def test_blocked_by(self, tmp_path):
+        blocker_id = create_task(tmp_path, "Setup DB")
+        task_id = create_task(tmp_path, "Run migrations", blocked_by=[blocker_id])
+        # Can't claim while blocker pending
+        result = claim_task(tmp_path, task_id)
+        assert "blocked" in result
+
+    def test_blocked_resolved_after_complete(self, tmp_path):
+        blocker_id = create_task(tmp_path, "Setup DB")
+        task_id = create_task(tmp_path, "Run migrations", blocked_by=[blocker_id])
+        # Complete blocker
+        claim_task(tmp_path, blocker_id)
+        complete_task(tmp_path, blocker_id)
+        # Now can claim
+        result = claim_task(tmp_path, task_id)
+        assert "Claimed" in result
+
+    def test_delete_task(self, tmp_path):
+        task_id = create_task(tmp_path, "Temporary")
+        result = delete_task(tmp_path, task_id)
+        assert "Deleted" in result
+        assert load_task(tmp_path, task_id) is None
+
+    def test_format_task(self):
+        task = Task(id="task_abc", subject="Hello", status="pending")
+        text = format_task(task)
+        assert "⬜" in text
+        assert "Hello" in text
+
+    def test_format_tasks_empty(self):
+        assert format_tasks([]) == "No tasks"
+
+    def test_tasks_dir_created(self, tmp_path):
+        d = tasks_dir(tmp_path)
+        assert d.exists()
+        assert d.name == "tasks"
+
+
+class TestTaskHandlers:
+    def test_create_handler(self, tmp_path):
+        handlers = build_task_handlers(tmp_path)
+        result = handlers["task_create"](subject="Fix login")
+        assert "Created" in result
+
+    def test_list_handler_empty(self, tmp_path):
+        handlers = build_task_handlers(tmp_path)
+        result = handlers["task_list"]()
+        assert "No tasks" in result
+
+    def test_claim_handler(self, tmp_path):
+        task_id = create_task(tmp_path, "Do it")
+        handlers = build_task_handlers(tmp_path)
+        result = handlers["task_claim"](task_id=task_id)
+        assert "Claimed" in result
+
+    def test_complete_handler(self, tmp_path):
+        task_id = create_task(tmp_path, "Do it")
+        claim_task(tmp_path, task_id)
+        handlers = build_task_handlers(tmp_path)
+        result = handlers["task_complete"](task_id=task_id)
+        assert "Completed" in result
+
+    def test_schemas_defined(self):
+        assert TASK_CREATE_SCHEMA["function"]["name"] == "task_create"
+        assert TASK_LIST_SCHEMA["function"]["name"] == "task_list"
+        assert TASK_CLAIM_SCHEMA["function"]["name"] == "task_claim"
+        assert TASK_COMPLETE_SCHEMA["function"]["name"] == "task_complete"

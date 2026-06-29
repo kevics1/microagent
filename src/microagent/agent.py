@@ -37,6 +37,10 @@ from microagent.subagent import SUBAGENT_SPAWN_SCHEMA, build_subagent_handler
 from microagent.skills import (
     SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA, build_skill_handlers, list_skills as list_skills_catalog,
 )
+from microagent.tasks import (
+    TASK_CREATE_SCHEMA, TASK_LIST_SCHEMA, TASK_CLAIM_SCHEMA, TASK_COMPLETE_SCHEMA,
+    build_task_handlers,
+)
 from microagent.todo import todo_reminder, todo_write_handler, TODO_TOOL_SCHEMA, todo_read, format_todos
 from microagent.tools import TOOLS, build_tool_handlers
 from microagent.ui import PlainUI, RichUI, create_ui
@@ -281,7 +285,8 @@ def run_session(client: OpenAI, model: str, workdir: Path, ui: PlainUI | RichUI)
     handlers.update(build_subagent_handler(client, model, workdir))
     handlers.update(build_skill_handlers(workdir))
     handlers.update(build_bg_handlers())
-    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA, BG_LIST_SCHEMA, BG_KILL_SCHEMA]
+    handlers.update(build_task_handlers(workdir))
+    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA, BG_LIST_SCHEMA, BG_KILL_SCHEMA, TASK_CREATE_SCHEMA, TASK_LIST_SCHEMA, TASK_CLAIM_SCHEMA, TASK_COMPLETE_SCHEMA]
 
     mode = ACT
     messages = [
@@ -341,7 +346,8 @@ def main():
     handlers.update(build_subagent_handler(client, args.model, workdir))
     handlers.update(build_skill_handlers(workdir))
     handlers.update(build_bg_handlers())
-    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA, BG_LIST_SCHEMA, BG_KILL_SCHEMA]
+    handlers.update(build_task_handlers(workdir))
+    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA, BG_LIST_SCHEMA, BG_KILL_SCHEMA, TASK_CREATE_SCHEMA, TASK_LIST_SCHEMA, TASK_CLAIM_SCHEMA, TASK_COMPLETE_SCHEMA]
 
     initial_mode = PLAN if args.plan else ACT
 
