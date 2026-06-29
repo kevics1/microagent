@@ -66,7 +66,10 @@ def section_tools_summary() -> str:
 - task_create: Create a persistent task with optional dependencies
 - task_list: List all tasks with status
 - task_claim: Claim a pending task (set in_progress)
-- task_complete: Mark an in_progress task as completed"""
+- task_complete: Mark an in_progress task as completed
+- mcp_connect: Connect to an MCP server for external tools
+- mcp_disconnect: Disconnect from an MCP server
+- mcp_list: List connected MCP servers"""
 
 
 def section_memories(memories: str) -> str:

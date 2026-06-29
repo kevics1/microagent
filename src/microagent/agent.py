@@ -29,6 +29,10 @@ from microagent.memory import (
     load_relevant_memories, extract_memories, consolidate_memories,
     MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, build_memory_handlers,
 )
+from microagent.mcp import (
+    MCP_CONNECT_SCHEMA, MCP_DISCONNECT_SCHEMA, MCP_LIST_SCHEMA,
+    build_mcp_handlers, get_all_mcp_schemas, get_all_mcp_handlers,
+)
 from microagent.modes import PLAN, ACT, is_read_only_command
 from microagent.prompt import build_system_prompt
 from microagent.recovery import RecoveryState, call_llm_with_recovery
@@ -122,9 +126,13 @@ def agent_loop(
         # Rebuild system prompt with current mode
         messages[0] = {"role": "system", "content": build_system_prompt({"workdir": workdir, "mode": mode})}
 
+        # Assemble dynamic tool pool (builtin + MCP)
+        dynamic_tools = tools + get_all_mcp_schemas()
+        dynamic_handlers = {**handlers, **get_all_mcp_handlers()}
+
         # 1. Call LLM
         stream = call_llm_with_recovery(
-            client, model, messages, tools,
+            client, model, messages, dynamic_tools,
             stream=True, state=recovery_state,
             compact_fn=compact_fn, ui=ui,
         )
@@ -182,7 +190,7 @@ def agent_loop(
 
             ui.tool_call(fn_name, fn_args)
 
-            if fn_name in handlers:
+            if fn_name in dynamic_handlers:
                 # Background task interception for run_command
                 if fn_name == "run_command" and should_run_background(fn_args.get("command", "")):
                     cmd = fn_args.get("command", "")
@@ -190,7 +198,7 @@ def agent_loop(
                     result = f"[Background task {bg_id} started: {cmd[:60]}]\nUse bg_list to check status. Results will appear when done."
                 else:
                     try:
-                        result = handlers[fn_name](**fn_args)
+                        result = dynamic_handlers[fn_name](**fn_args)
                     except Exception as e:
                         result = f"Error: {e}"
             else:
@@ -286,7 +294,8 @@ def run_session(client: OpenAI, model: str, workdir: Path, ui: PlainUI | RichUI)
     handlers.update(build_skill_handlers(workdir))
     handlers.update(build_bg_handlers())
     handlers.update(build_task_handlers(workdir))
-    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA, BG_LIST_SCHEMA, BG_KILL_SCHEMA, TASK_CREATE_SCHEMA, TASK_LIST_SCHEMA, TASK_CLAIM_SCHEMA, TASK_COMPLETE_SCHEMA]
+    handlers.update(build_mcp_handlers())
+    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA, BG_LIST_SCHEMA, BG_KILL_SCHEMA, TASK_CREATE_SCHEMA, TASK_LIST_SCHEMA, TASK_CLAIM_SCHEMA, TASK_COMPLETE_SCHEMA, MCP_CONNECT_SCHEMA, MCP_DISCONNECT_SCHEMA, MCP_LIST_SCHEMA]
 
     mode = ACT
     messages = [
@@ -347,7 +356,8 @@ def main():
     handlers.update(build_skill_handlers(workdir))
     handlers.update(build_bg_handlers())
     handlers.update(build_task_handlers(workdir))
-    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA, BG_LIST_SCHEMA, BG_KILL_SCHEMA, TASK_CREATE_SCHEMA, TASK_LIST_SCHEMA, TASK_CLAIM_SCHEMA, TASK_COMPLETE_SCHEMA]
+    handlers.update(build_mcp_handlers())
+    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA, BG_LIST_SCHEMA, BG_KILL_SCHEMA, TASK_CREATE_SCHEMA, TASK_LIST_SCHEMA, TASK_CLAIM_SCHEMA, TASK_COMPLETE_SCHEMA, MCP_CONNECT_SCHEMA, MCP_DISCONNECT_SCHEMA, MCP_LIST_SCHEMA]
 
     initial_mode = PLAN if args.plan else ACT
 
