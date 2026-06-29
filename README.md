@@ -5,15 +5,116 @@
 ## 快速开始
 
 ```bash
+# 1. 安装
 pip install -e .
+
+# 2. 设置API（二选一）
+# 方案A：直连OpenAI
+export OPENAI_API_KEY="sk-xxx"
+
+# 方案B：用兼容API（如本地代理/国内中转）
+export OPENAI_API_KEY="your-key"
+export OPENAI_BASE_URL="http://localhost:20128/v1"
+
+# 3. 运行
 microagent --task "读取main.py，找到bug并修复" --dir ./examples/test_project
 ```
 
-需要设置环境变量：
+## 使用方法
+
+### 基本用法
+
 ```bash
-export OPENAI_API_KEY="your-key"
-export OPENAI_BASE_URL="https://api.openai.com/v1"  # 可选，默认OpenAI
+microagent --task "任务描述" --dir ./项目目录
 ```
+
+### 参数说明
+
+| 参数 | 缩写 | 必需 | 默认值 | 说明 |
+|------|------|------|--------|------|
+| `--task` | `-t` | ✅ | — | Agent要执行的任务描述 |
+| `--dir` | `-d` | ❌ | `.` (当前目录) | Agent的工作目录（workspace） |
+| `--model` | `-m` | ❌ | `gpt-4o-mini` | 模型名称 |
+
+### 环境变量
+
+| 变量 | 必需 | 说明 |
+|------|------|------|
+| `OPENAI_API_KEY` | ✅ | API密钥 |
+| `OPENAI_BASE_URL` | ❌ | API地址，默认 `https://api.openai.com/v1` |
+
+### 使用示例
+
+**示例1：修复bug项目**
+```bash
+microagent -t "Read the project, find and fix all bugs, then run tests to verify" \
+           -d ./examples/test_project \
+           -m gpt-4o
+```
+
+**示例2：用本地代理 + Claude模型**
+```bash
+export OPENAI_BASE_URL="http://localhost:20128/v1"
+microagent -t "重构utils.py，提取重复逻辑为公共函数" \
+           -d ./my-project \
+           -m "claude/claude-sonnet-4-6"
+```
+
+**示例3：代码审查**
+```bash
+microagent -t "Read src/auth.py and review for security issues" \
+           -d ./my-project
+```
+
+**示例4：添加功能**
+```bash
+microagent -t "Add a --verbose flag to the CLI that enables debug logging" \
+           -d ./my-project
+```
+
+### 运行过程
+
+Agent运行时会输出每一步的操作：
+
+```
+🤖 MicroAgent
+📁 Workspace: /path/to/project
+🎯 Task: find and fix bugs
+════════════════════════════════════════════════════════════
+
+🔧 list_directory({"path": ".", "recursive": true})
+📋 main.py  (548B)
+   test_main.py  (921B)
+
+────────────────────────────────────────────────────────────
+🔄 Turn 2
+────────────────────────────────────────────────────────────
+
+🔧 read_file({"path": "main.py"})
+📋 File: main.py (35 lines, showing 1-35)
+     1  """A simple calculator."""
+     2
+     3  def add(a, b):
+   ...
+
+🔧 write_file({"path": "main.py", "content": "..."})
+📋 Wrote 28 lines to main.py
+
+────────────────────────────────────────────────────────────
+🔄 Turn 4
+────────────────────────────────────────────────────────────
+
+🔧 run_command({"command": "pytest test_main.py"})
+📋 6 passed in 0.03s
+
+════════════════════════════════════════════════════════════
+✅ Done
+```
+
+- `🔧` = Agent调用的工具
+- `📋` = 工具返回的结果（截断显示前300字符）
+- `🔄 Turn N` = 第N轮LLM调用
+- 流式文本 = Agent的思考过程，实时输出
 
 ## 它做什么
 
@@ -45,13 +146,20 @@ harness/
 
 ## 工具
 
-| 工具 | 功能 |
-|------|------|
-| `read_file` | 读文件（带行号，支持offset/limit） |
-| `write_file` | 写文件（自动创建父目录） |
-| `list_directory` | 列目录（支持递归） |
-| `search_files` | 正则搜索文件内容 |
-| `run_command` | 执行shell命令（30s超时） |
+| 工具 | 功能 | 参数 |
+|------|------|------|
+| `read_file` | 读文件（带行号） | `path`, `offset?`, `limit?` |
+| `write_file` | 写文件（覆盖） | `path`, `content` |
+| `list_directory` | 列目录 | `path?`, `recursive?` |
+| `search_files` | 正则搜索 | `pattern`, `path?` |
+| `run_command` | 执行命令（30s超时） | `command` |
+
+## 安全机制
+
+- **路径隔离**：所有文件操作限制在 `--dir` 指定的workspace内，禁止 `../../etc/passwd` 等逃逸
+- **命令过滤**：阻止 `rm -rf /`、`mkfs`、`dd if=` 等危险命令
+- **输出截断**：工具结果超过10000字符自动截断，防止上下文溢出
+- **循环保护**：最多30轮tool调用，防止无限循环
 
 ## 测试
 
