@@ -1,0 +1,22 @@
+[
+  {
+    "id": "1",
+    "content": "Fix divide(): add zero-division check, return float('inf') or raise ValueError with message",
+    "status": "completed"
+  },
+  {
+    "id": "2",
+    "content": "Fix power(): change `base * exp` to `base ** exp`",
+    "status": "completed"
+  },
+  {
+    "id": "3",
+    "content": "Fix factorial(): change `range(1, n)` to `range(1, n+1)`",
+    "status": "completed"
+  },
+  {
+    "id": "4",
+    "content": "Run tests to verify all fixes pass",
+    "status": "in_progress"
+  }
+]

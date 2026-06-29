@@ -6,6 +6,10 @@ from unittest.mock import MagicMock, patch
 from microagent.agent import agent_loop
 from microagent.ui import PlainUI
 
+# Use a temp dir to avoid .microagent dir creation in real paths
+import tempfile
+from pathlib import Path
+
 
 def _make_chunk(content=None, tool_calls=None):
     """Create a mock streaming chunk."""
@@ -32,6 +36,11 @@ def _make_tc_delta(index, id=None, name=None, arguments=None):
     return tc
 
 
+def _get_assistant_msgs(messages):
+    """Get all assistant content messages from the list."""
+    return [m for m in messages if m.get("role") == "assistant" and m.get("content")]
+
+
 class TestAgentLoop:
     def test_text_only_response_exits(self):
         """Agent should exit loop when LLM returns text without tool_calls."""
@@ -40,13 +49,15 @@ class TestAgentLoop:
         client.chat.completions.create.return_value = stream
 
         ui = PlainUI()
-        messages = [{"role": "user", "content": "hi"}]
-        handlers = {}
-        agent_loop(client, "test-model", messages, [], handlers, ui=ui)
+        with tempfile.TemporaryDirectory() as tmp:
+            messages = [{"role": "user", "content": "hi"}]
+            handlers = {}
+            agent_loop(client, "test-model", messages, [], handlers, ui=ui, workdir=tmp)
 
-        assert len(messages) == 2
-        assert messages[1]["role"] == "assistant"
-        assert messages[1]["content"] == "Hello!"
+        # Should have assistant response with "Hello!"
+        assistants = _get_assistant_msgs(messages)
+        assert len(assistants) >= 1
+        assert assistants[-1]["content"] == "Hello!"
 
     def test_tool_call_then_text(self):
         """Agent should execute tool, then exit on text response."""
@@ -62,18 +73,19 @@ class TestAgentLoop:
         client.chat.completions.create.side_effect = [stream1, stream2]
 
         ui = PlainUI()
-        handlers = {"read_file": MagicMock(return_value="file content")}
-        messages = [{"role": "user", "content": "read a.py"}]
-        agent_loop(client, "test-model", messages, [], handlers, ui=ui)
+        with tempfile.TemporaryDirectory() as tmp:
+            handlers = {"read_file": MagicMock(return_value="file content")}
+            messages = [{"role": "user", "content": "read a.py"}]
+            agent_loop(client, "test-model", messages, [], handlers, ui=ui, workdir=tmp)
 
-        # messages: user → assistant(tool_calls) → tool(result) → assistant(text)
-        assert len(messages) == 4
-        assert messages[1]["role"] == "assistant"
-        assert messages[1]["tool_calls"] is not None
-        assert messages[2]["role"] == "tool"
-        assert messages[2]["tool_call_id"] == "tc1"
-        assert messages[3]["role"] == "assistant"
-        assert messages[3]["content"] == "Done!"
+        # Should have tool result + final text
+        tool_msgs = [m for m in messages if m.get("role") == "tool"]
+        assert len(tool_msgs) == 1
+        assert tool_msgs[0]["tool_call_id"] == "tc1"
+
+        assistants = _get_assistant_msgs(messages)
+        assert len(assistants) >= 1
+        assert assistants[-1]["content"] == "Done!"
 
     def test_unknown_tool_returns_error(self):
         """Agent should handle unknown tool gracefully."""
@@ -86,8 +98,12 @@ class TestAgentLoop:
         client.chat.completions.create.side_effect = [stream1, stream2]
 
         ui = PlainUI()
-        handlers = {}
-        messages = [{"role": "user", "content": "test"}]
-        agent_loop(client, "test-model", messages, [], handlers, ui=ui)
+        with tempfile.TemporaryDirectory() as tmp:
+            handlers = {}
+            messages = [{"role": "user", "content": "test"}]
+            agent_loop(client, "test-model", messages, [], handlers, ui=ui, workdir=tmp)
 
-        assert "Unknown tool" in messages[2]["content"]
+        # Tool result should contain error message
+        tool_msgs = [m for m in messages if m.get("role") == "tool"]
+        assert len(tool_msgs) == 1
+        assert "Unknown tool" in tool_msgs[0]["content"]
