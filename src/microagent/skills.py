@@ -112,8 +112,8 @@ SKILL_LOAD_SCHEMA = {
 def build_skill_handlers(workdir: Path) -> dict:
     """Build skill tool handlers with workdir closure."""
     return {
-        "skill_list": lambda args: _handle_skill_list(workdir),
-        "skill_load": lambda args: _handle_skill_load(workdir, args),
+        "skill_list": lambda **kwargs: _handle_skill_list(workdir),
+        "skill_load": lambda **kwargs: _handle_skill_load(workdir, kwargs),
     }
 
 

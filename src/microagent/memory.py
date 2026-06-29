@@ -316,8 +316,8 @@ MEMORY_READ_SCHEMA = {
 def build_memory_handlers(workdir: Path) -> dict:
     """Build memory tool handlers with workdir closure."""
     return {
-        "memory_write": lambda args: _handle_memory_write(workdir, args),
-        "memory_read": lambda args: _handle_memory_read(workdir, args),
+        "memory_write": lambda **kwargs: _handle_memory_write(workdir, kwargs),
+        "memory_read": lambda **kwargs: _handle_memory_read(workdir, kwargs),
     }
 
 

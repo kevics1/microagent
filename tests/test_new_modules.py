@@ -277,28 +277,28 @@ class TestMemory:
 class TestMemoryHandlers:
     def test_write_handler(self, tmp_path):
         handlers = build_memory_handlers(tmp_path)
-        result = handlers["memory_write"]({"filename": "test", "content": "hello"})
+        result = handlers["memory_write"](filename="test", content="hello")
         assert "saved" in result.lower()
 
     def test_write_handler_missing_args(self, tmp_path):
         handlers = build_memory_handlers(tmp_path)
-        result = handlers["memory_write"]({"filename": ""})
+        result = handlers["memory_write"](filename="")
         assert "Error" in result
 
     def test_read_handler_list(self, tmp_path):
         handlers = build_memory_handlers(tmp_path)
-        result = handlers["memory_read"]({})
+        result = handlers["memory_read"]()
         assert "No memories" in result
 
     def test_read_handler_specific(self, tmp_path):
         write_memory(tmp_path, "test", "Some fact")
         handlers = build_memory_handlers(tmp_path)
-        result = handlers["memory_read"]({"filename": "test"})
+        result = handlers["memory_read"](filename="test")
         assert "Some fact" in result
 
     def test_read_handler_not_found(self, tmp_path):
         handlers = build_memory_handlers(tmp_path)
-        result = handlers["memory_read"]({"filename": "nope"})
+        result = handlers["memory_read"](filename="nope")
         assert "not found" in result
 
     def test_schemas_defined(self):
@@ -367,29 +367,29 @@ class TestSkills:
 class TestSkillHandlers:
     def test_list_handler_empty(self, tmp_path):
         handlers = build_skill_handlers(tmp_path)
-        result = handlers["skill_list"]({})
+        result = handlers["skill_list"]()
         assert "No skills" in result
 
     def test_list_handler_with_skills(self, tmp_path):
         write_skill(tmp_path, "test-skill", "A test skill description")
         handlers = build_skill_handlers(tmp_path)
-        result = handlers["skill_list"]({})
+        result = handlers["skill_list"]()
         assert "test-skill" in result
 
     def test_load_handler(self, tmp_path):
         write_skill(tmp_path, "my-skill", "Skill content here")
         handlers = build_skill_handlers(tmp_path)
-        result = handlers["skill_load"]({"name": "my-skill"})
+        result = handlers["skill_load"](name="my-skill")
         assert "Skill content" in result
 
     def test_load_handler_not_found(self, tmp_path):
         handlers = build_skill_handlers(tmp_path)
-        result = handlers["skill_load"]({"name": "missing"})
+        result = handlers["skill_load"](name="missing")
         assert "not found" in result
 
     def test_load_handler_no_name(self, tmp_path):
         handlers = build_skill_handlers(tmp_path)
-        result = handlers["skill_load"]({})
+        result = handlers["skill_load"]()
         assert "Error" in result
 
     def test_schemas_defined(self):

@@ -141,7 +141,7 @@ SUBAGENT_SPAWN_SCHEMA = {
 def build_subagent_handler(client: OpenAI, model: str, workdir: Path) -> dict:
     """Build subagent handler with client/model/workdir closure."""
     return {
-        "subagent_spawn": lambda args: spawn_subagent(
-            args.get("task", ""), client, model, workdir
+        "subagent_spawn": lambda **kwargs: spawn_subagent(
+            kwargs.get("task", ""), client, model, workdir
         ),
     }
