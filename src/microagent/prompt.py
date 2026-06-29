@@ -54,7 +54,16 @@ def section_tools_summary() -> str:
 - list_directory: List files and directories
 - search_files: Search with regex in files
 - run_command: Run shell command (30s timeout)
-- todo_write: Update task plan (replaces entire list)"""
+- todo_write: Update task plan (replaces entire list)
+- memory_write: Save durable fact to memory for future sessions
+- memory_read: Read memory files or list all memories"""
+
+
+def section_memories(memories: str) -> str:
+    """Memory context — only if memories exist."""
+    if not memories:
+        return ""
+    return f"## Memories\n{memories}"
 
 
 # ─── Runtime assembly ────────────────────────────────────
@@ -64,6 +73,7 @@ PROMPT_SECTIONS: list[tuple[str, str | Callable]] = [
     ("identity", lambda ctx: section_identity()),
     ("workspace", lambda ctx: section_workspace(ctx.get("workdir", "."))),
     ("mode", lambda ctx: section_mode(ctx.get("mode", ACT))),
+    ("memories", lambda ctx: section_memories(ctx.get("memories", ""))),
     ("tools", lambda ctx: section_tools_summary()),
     ("todos", lambda ctx: section_todos()),
 ]

@@ -19,6 +19,11 @@ from microagent.hooks import (
     PRE_TOOL_USE, POST_TOOL_USE, STOP, USER_PROMPT_SUBMIT,
     HookRegistry, HookEvent, create_default_hooks,
 )
+from microagent.memory import (
+    write_memory, read_memory, list_memories, build_memory_index,
+    load_relevant_memories, extract_memories, consolidate_memories,
+    MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, build_memory_handlers,
+)
 from microagent.modes import PLAN, ACT, is_read_only_command
 from microagent.prompt import build_system_prompt
 from microagent.recovery import RecoveryState, call_llm_with_recovery
@@ -231,11 +236,12 @@ def run_session(client: OpenAI, model: str, workdir: Path, ui: PlainUI | RichUI)
     """Run an interactive session with mode switching."""
     handlers = build_tool_handlers(workdir)
     handlers["todo_write"] = todo_write_handler
-    all_tools = TOOLS + [TODO_TOOL_SCHEMA]
+    handlers.update(build_memory_handlers(workdir))
+    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA]
 
     mode = ACT
     messages = [
-        {"role": "system", "content": build_system_prompt({"workdir": str(workdir), "mode": mode})},
+        {"role": "system", "content": build_system_prompt({"workdir": str(workdir), "mode": mode, "memories": ""})},
     ]
 
     while True:
@@ -249,6 +255,7 @@ def run_session(client: OpenAI, model: str, workdir: Path, ui: PlainUI | RichUI)
             if new_mode is None:
                 break
             mode = new_mode
+            # Rebuild system prompt with current mode
             messages[0] = {"role": "system", "content": build_system_prompt({"workdir": str(workdir), "mode": mode})}
             # If command had trailing text, treat it as user input
             if rest:
@@ -286,7 +293,8 @@ def main():
 
     handlers = build_tool_handlers(workdir)
     handlers["todo_write"] = todo_write_handler
-    all_tools = TOOLS + [TODO_TOOL_SCHEMA]
+    handlers.update(build_memory_handlers(workdir))
+    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA]
 
     initial_mode = PLAN if args.plan else ACT
 
@@ -295,12 +303,18 @@ def main():
             ui.error("Slash commands (like /plan) are for interactive mode only.")
             ui.error("Use --plan flag instead: microagent --plan -t \"your task\"")
             sys.exit(1)
+        # Inject relevant memories into system prompt
+        mem_ctx = load_relevant_memories(workdir, args.task, client, args.model)
+        system_content = build_system_prompt({"workdir": str(workdir), "mode": initial_mode, "memories": mem_ctx})
         ui.header(str(workdir), args.task, args.model)
         messages = [
-            {"role": "system", "content": build_system_prompt({"workdir": str(workdir), "mode": initial_mode})},
+            {"role": "system", "content": system_content},
             {"role": "user", "content": args.task},
         ]
         agent_loop(client, args.model, messages, all_tools, handlers, ui=ui, mode=initial_mode)
+        # Extract memories after session
+        extract_memories(workdir, messages, client, args.model)
+        consolidate_memories(workdir, client, args.model)
         ui.done()
     else:
         ui.header(str(workdir), "(interactive)", args.model)

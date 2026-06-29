@@ -19,6 +19,10 @@ from microagent.todo import (
 )
 from microagent.modes import PLAN, ACT, is_read_only_command, MODE_INSTRUCTIONS
 from microagent.agent import handle_command
+from microagent.memory import (
+    write_memory, read_memory, list_memories, build_memory_index,
+    memory_dir, build_memory_handlers, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA,
+)
 from microagent.recovery import RecoveryState, retry_delay
 
 
@@ -218,3 +222,80 @@ class TestTodo:
         formatted = format_todos(todos)
         assert "✅" in formatted
         assert "🔄" in formatted
+
+
+# ─── Memory ──────────────────────────────────────────────
+
+class TestMemory:
+    def test_write_and_read(self, tmp_path):
+        write_memory(tmp_path, "test-fact", "This project uses pytest")
+        content = read_memory(tmp_path, "test-fact")
+        assert "pytest" in content
+
+    def test_read_nonexistent(self, tmp_path):
+        assert read_memory(tmp_path, "no-such-file") is None
+
+    def test_list_memories(self, tmp_path):
+        write_memory(tmp_path, "conv-a", "Convention A")
+        write_memory(tmp_path, "conv-b", "Convention B")
+        names = list_memories(tmp_path)
+        assert "conv-a" in names
+        assert "conv-b" in names
+
+    def test_build_index(self, tmp_path):
+        write_memory(tmp_path, "prefs", "User prefers terse output")
+        index = build_memory_index(tmp_path)
+        assert "prefs" in index
+        assert "terse" in index
+
+    def test_memory_dir_created(self, tmp_path):
+        d = memory_dir(tmp_path)
+        assert d.exists()
+        assert d.name == "memory"
+
+    def test_filename_sanitization(self, tmp_path):
+        write_memory(tmp_path, "my cool file!!", "content")
+        names = list_memories(tmp_path)
+        assert len(names) == 1
+        # Spaces and special chars replaced
+        assert "cool" not in names[0] or "_" in names[0]
+
+    def test_append_to_existing(self, tmp_path):
+        write_memory(tmp_path, "log", "First fact")
+        existing = read_memory(tmp_path, "log")
+        write_memory(tmp_path, "log", existing + "\n- Second fact")
+        content = read_memory(tmp_path, "log")
+        assert "First" in content
+        assert "Second" in content
+
+
+class TestMemoryHandlers:
+    def test_write_handler(self, tmp_path):
+        handlers = build_memory_handlers(tmp_path)
+        result = handlers["memory_write"]({"filename": "test", "content": "hello"})
+        assert "saved" in result.lower()
+
+    def test_write_handler_missing_args(self, tmp_path):
+        handlers = build_memory_handlers(tmp_path)
+        result = handlers["memory_write"]({"filename": ""})
+        assert "Error" in result
+
+    def test_read_handler_list(self, tmp_path):
+        handlers = build_memory_handlers(tmp_path)
+        result = handlers["memory_read"]({})
+        assert "No memories" in result
+
+    def test_read_handler_specific(self, tmp_path):
+        write_memory(tmp_path, "test", "Some fact")
+        handlers = build_memory_handlers(tmp_path)
+        result = handlers["memory_read"]({"filename": "test"})
+        assert "Some fact" in result
+
+    def test_read_handler_not_found(self, tmp_path):
+        handlers = build_memory_handlers(tmp_path)
+        result = handlers["memory_read"]({"filename": "nope"})
+        assert "not found" in result
+
+    def test_schemas_defined(self):
+        assert MEMORY_WRITE_SCHEMA["function"]["name"] == "memory_write"
+        assert MEMORY_READ_SCHEMA["function"]["name"] == "memory_read"
