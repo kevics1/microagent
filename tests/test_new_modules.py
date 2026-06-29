@@ -25,6 +25,10 @@ from microagent.memory import (
 )
 from microagent.recovery import RecoveryState, retry_delay
 from microagent.subagent import SUBAGENT_SPAWN_SCHEMA
+from microagent.skills import (
+    list_skills, load_skill, write_skill, skills_dir,
+    build_skill_handlers, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA,
+)
 
 
 # ─── Modes ───────────────────────────────────────────────
@@ -328,3 +332,66 @@ class TestSubagent:
     def test_max_turns_constant(self):
         from microagent.subagent import MAX_SUBAGENT_TURNS
         assert MAX_SUBAGENT_TURNS <= 20  # Reasonable cap
+
+
+# ─── Skills ──────────────────────────────────────────────
+
+class TestSkills:
+    def test_write_and_list(self, tmp_path):
+        write_skill(tmp_path, "git-workflow", "How to use git in this project")
+        catalog = list_skills(tmp_path)
+        assert "git-workflow" in catalog
+
+    def test_load_skill(self, tmp_path):
+        write_skill(tmp_path, "testing", "Always use pytest with -v flag")
+        content = load_skill(tmp_path, "testing")
+        assert "pytest" in content
+
+    def test_load_nonexistent(self, tmp_path):
+        assert load_skill(tmp_path, "nope") is None
+
+    def test_skills_dir_created(self, tmp_path):
+        d = skills_dir(tmp_path)
+        assert d.exists()
+        assert d.name == "skills"
+
+    def test_empty_catalog(self, tmp_path):
+        assert list_skills(tmp_path) == ""
+
+    def test_fuzzy_match(self, tmp_path):
+        write_skill(tmp_path, "python-style", "Use black formatter")
+        content = load_skill(tmp_path, "python")
+        assert "black" in content
+
+
+class TestSkillHandlers:
+    def test_list_handler_empty(self, tmp_path):
+        handlers = build_skill_handlers(tmp_path)
+        result = handlers["skill_list"]({})
+        assert "No skills" in result
+
+    def test_list_handler_with_skills(self, tmp_path):
+        write_skill(tmp_path, "test-skill", "A test skill description")
+        handlers = build_skill_handlers(tmp_path)
+        result = handlers["skill_list"]({})
+        assert "test-skill" in result
+
+    def test_load_handler(self, tmp_path):
+        write_skill(tmp_path, "my-skill", "Skill content here")
+        handlers = build_skill_handlers(tmp_path)
+        result = handlers["skill_load"]({"name": "my-skill"})
+        assert "Skill content" in result
+
+    def test_load_handler_not_found(self, tmp_path):
+        handlers = build_skill_handlers(tmp_path)
+        result = handlers["skill_load"]({"name": "missing"})
+        assert "not found" in result
+
+    def test_load_handler_no_name(self, tmp_path):
+        handlers = build_skill_handlers(tmp_path)
+        result = handlers["skill_load"]({})
+        assert "Error" in result
+
+    def test_schemas_defined(self):
+        assert SKILL_LIST_SCHEMA["function"]["name"] == "skill_list"
+        assert SKILL_LOAD_SCHEMA["function"]["name"] == "skill_load"

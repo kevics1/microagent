@@ -112,3 +112,15 @@
 {"ts": 1782739029.0627403, "event": "PostToolUse", "tool": "read_file", "args_keys": ["path"]}
 {"ts": 1782739029.0702665, "event": "PreToolUse", "tool": "nonexistent_tool", "args_keys": []}
 {"ts": 1782739029.071266, "event": "PostToolUse", "tool": "nonexistent_tool", "args_keys": []}
+{"ts": 1782739351.7774777, "event": "PreToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782739351.7835119, "event": "PostToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782739355.6560266, "event": "PreToolUse", "tool": "nonexistent_tool", "args_keys": []}
+{"ts": 1782739355.658217, "event": "PostToolUse", "tool": "nonexistent_tool", "args_keys": []}
+{"ts": 1782739586.8593526, "event": "PreToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782739586.8604157, "event": "PostToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782739586.8689597, "event": "PreToolUse", "tool": "nonexistent_tool", "args_keys": []}
+{"ts": 1782739586.8705447, "event": "PostToolUse", "tool": "nonexistent_tool", "args_keys": []}
+{"ts": 1782739672.1229374, "event": "PreToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782739672.1324286, "event": "PostToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782739672.1474817, "event": "PreToolUse", "tool": "nonexistent_tool", "args_keys": []}
+{"ts": 1782739672.148479, "event": "PostToolUse", "tool": "nonexistent_tool", "args_keys": []}

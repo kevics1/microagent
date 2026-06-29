@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from microagent.modes import PLAN, ACT, MODE_INSTRUCTIONS
+from microagent.skills import list_skills as list_skills_catalog
 from microagent.todo import todo_read, format_todos
 
 
@@ -67,6 +68,14 @@ def section_memories(memories: str) -> str:
     return f"## Memories\n{memories}"
 
 
+def section_skills(workdir: str) -> str:
+    """Skill catalog — compact listing injected into system prompt."""
+    catalog = list_skills_catalog(Path(workdir))
+    if not catalog:
+        return ""
+    return f"## Available Skills\n{catalog}\nUse skill_load(name) to load full skill content when needed."
+
+
 # ─── Runtime assembly ────────────────────────────────────
 
 # Sections ordered by importance. Callable sections receive context dict.
@@ -75,6 +84,7 @@ PROMPT_SECTIONS: list[tuple[str, str | Callable]] = [
     ("workspace", lambda ctx: section_workspace(ctx.get("workdir", "."))),
     ("mode", lambda ctx: section_mode(ctx.get("mode", ACT))),
     ("memories", lambda ctx: section_memories(ctx.get("memories", ""))),
+    ("skills", lambda ctx: section_skills(ctx.get("workdir", "."))),
     ("tools", lambda ctx: section_tools_summary()),
     ("todos", lambda ctx: section_todos()),
 ]

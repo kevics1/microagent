@@ -29,6 +29,9 @@ from microagent.prompt import build_system_prompt
 from microagent.recovery import RecoveryState, call_llm_with_recovery
 from microagent.stream import collect_stream
 from microagent.subagent import SUBAGENT_SPAWN_SCHEMA, build_subagent_handler
+from microagent.skills import (
+    SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA, build_skill_handlers, list_skills as list_skills_catalog,
+)
 from microagent.todo import todo_reminder, todo_write_handler, TODO_TOOL_SCHEMA, todo_read, format_todos
 from microagent.tools import TOOLS, build_tool_handlers
 from microagent.ui import PlainUI, RichUI, create_ui
@@ -74,6 +77,7 @@ def agent_loop(
     hooks: HookRegistry | None = None,
     recovery_state: RecoveryState | None = None,
     mode: str = ACT,
+    workdir: str = ".",
 ) -> None:
     """Core loop: LLM call → check tool_calls → execute → append → continue."""
     if ui is None:
@@ -101,7 +105,7 @@ def agent_loop(
             messages.extend(compacted)
 
         # Rebuild system prompt with current mode
-        messages[0] = {"role": "system", "content": build_system_prompt({"workdir": str(messages[0].get("content", "")), "mode": mode})}
+        messages[0] = {"role": "system", "content": build_system_prompt({"workdir": workdir, "mode": mode})}
 
         # 1. Call LLM
         stream = call_llm_with_recovery(
@@ -239,7 +243,8 @@ def run_session(client: OpenAI, model: str, workdir: Path, ui: PlainUI | RichUI)
     handlers["todo_write"] = todo_write_handler
     handlers.update(build_memory_handlers(workdir))
     handlers.update(build_subagent_handler(client, model, workdir))
-    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA]
+    handlers.update(build_skill_handlers(workdir))
+    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA]
 
     mode = ACT
     messages = [
@@ -269,7 +274,7 @@ def run_session(client: OpenAI, model: str, workdir: Path, ui: PlainUI | RichUI)
         hooks = create_default_hooks()
         hooks.trigger(USER_PROMPT_SUBMIT, user_input=user_input)
         messages.append({"role": "user", "content": user_input})
-        agent_loop(client, model, messages, all_tools, handlers, ui=ui, hooks=hooks, mode=mode)
+        agent_loop(client, model, messages, all_tools, handlers, ui=ui, hooks=hooks, mode=mode, workdir=str(workdir))
 
     ui.done()
 
@@ -297,7 +302,8 @@ def main():
     handlers["todo_write"] = todo_write_handler
     handlers.update(build_memory_handlers(workdir))
     handlers.update(build_subagent_handler(client, args.model, workdir))
-    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA]
+    handlers.update(build_skill_handlers(workdir))
+    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA]
 
     initial_mode = PLAN if args.plan else ACT
 
@@ -314,7 +320,7 @@ def main():
             {"role": "system", "content": system_content},
             {"role": "user", "content": args.task},
         ]
-        agent_loop(client, args.model, messages, all_tools, handlers, ui=ui, mode=initial_mode)
+        agent_loop(client, args.model, messages, all_tools, handlers, ui=ui, mode=initial_mode, workdir=str(workdir))
         # Extract memories after session
         extract_memories(workdir, messages, client, args.model)
         consolidate_memories(workdir, client, args.model)
