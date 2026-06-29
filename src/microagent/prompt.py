@@ -54,11 +54,15 @@ def section_tools_summary() -> str:
 - write_file: Write content to file (overwrites)
 - list_directory: List files and directories
 - search_files: Search with regex in files
-- run_command: Run shell command (30s timeout)
+- run_command: Run shell command (slow commands auto-run in background)
 - todo_write: Update task plan (replaces entire list)
 - memory_write: Save durable fact to memory for future sessions
 - memory_read: Read memory files or list all memories
-- subagent_spawn: Spawn isolated subagent for a sub-task (returns conclusion only)"""
+- subagent_spawn: Spawn isolated subagent for a sub-task (returns conclusion only)
+- skill_list: List available skills
+- skill_load: Load full skill content on demand
+- bg_list: List running background tasks
+- bg_kill: Cancel a background task"""
 
 
 def section_memories(memories: str) -> str:

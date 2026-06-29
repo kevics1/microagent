@@ -14,6 +14,11 @@ from pathlib import Path
 
 from openai import OpenAI
 
+from microagent.background import (
+    should_run_background, start_background_task,
+    collect_background_results, format_notifications, list_active_tasks,
+    kill_background_task, BG_LIST_SCHEMA, BG_KILL_SCHEMA,
+)
 from microagent.compact import compact_pipeline, estimate_tokens, DEFAULT_BUDGET
 from microagent.hooks import (
     PRE_TOOL_USE, POST_TOOL_USE, STOP, USER_PROMPT_SUBMIT,
@@ -104,6 +109,12 @@ def agent_loop(
             messages.clear()
             messages.extend(compacted)
 
+        # Inject background task notifications
+        bg_notifications = collect_background_results()
+        if bg_notifications:
+            notif_text = format_notifications(bg_notifications)
+            messages.append({"role": "user", "content": notif_text})
+
         # Rebuild system prompt with current mode
         messages[0] = {"role": "system", "content": build_system_prompt({"workdir": workdir, "mode": mode})}
 
@@ -168,10 +179,16 @@ def agent_loop(
             ui.tool_call(fn_name, fn_args)
 
             if fn_name in handlers:
-                try:
-                    result = handlers[fn_name](**fn_args)
-                except Exception as e:
-                    result = f"Error: {e}"
+                # Background task interception for run_command
+                if fn_name == "run_command" and should_run_background(fn_args.get("command", "")):
+                    cmd = fn_args.get("command", "")
+                    bg_id = start_background_task(cmd, Path(workdir))
+                    result = f"[Background task {bg_id} started: {cmd[:60]}]\nUse bg_list to check status. Results will appear when done."
+                else:
+                    try:
+                        result = handlers[fn_name](**fn_args)
+                    except Exception as e:
+                        result = f"Error: {e}"
             else:
                 result = f"Error: Unknown tool: {fn_name}"
 
@@ -237,6 +254,25 @@ def handle_command(
         return mode, rest
 
 
+def build_bg_handlers() -> dict:
+    """Build background task tool handlers."""
+    return {
+        "bg_list": lambda **kwargs: _handle_bg_list(),
+        "bg_kill": lambda **kwargs: kill_background_task(kwargs.get("bg_id", "")),
+    }
+
+
+def _handle_bg_list() -> str:
+    tasks = list_active_tasks()
+    if not tasks:
+        return "No background tasks running"
+    lines = ["Running background tasks:"]
+    for t in tasks:
+        status = "✅ done" if t["done"] else "⏳ running"
+        lines.append(f"  {t['id']}: {t['command']} ({status})")
+    return "\n".join(lines)
+
+
 def run_session(client: OpenAI, model: str, workdir: Path, ui: PlainUI | RichUI) -> None:
     """Run an interactive session with mode switching."""
     handlers = build_tool_handlers(workdir)
@@ -244,7 +280,8 @@ def run_session(client: OpenAI, model: str, workdir: Path, ui: PlainUI | RichUI)
     handlers.update(build_memory_handlers(workdir))
     handlers.update(build_subagent_handler(client, model, workdir))
     handlers.update(build_skill_handlers(workdir))
-    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA]
+    handlers.update(build_bg_handlers())
+    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA, BG_LIST_SCHEMA, BG_KILL_SCHEMA]
 
     mode = ACT
     messages = [
@@ -303,7 +340,8 @@ def main():
     handlers.update(build_memory_handlers(workdir))
     handlers.update(build_subagent_handler(client, args.model, workdir))
     handlers.update(build_skill_handlers(workdir))
-    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA]
+    handlers.update(build_bg_handlers())
+    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA, BG_LIST_SCHEMA, BG_KILL_SCHEMA]
 
     initial_mode = PLAN if args.plan else ACT
 

@@ -194,3 +194,23 @@
 {"ts": 1782741158.2107313, "event": "PostToolUse", "tool": "read_file", "args_keys": ["path"]}
 {"ts": 1782741158.2402277, "event": "PreToolUse", "tool": "nonexistent_tool", "args_keys": []}
 {"ts": 1782741158.241228, "event": "PostToolUse", "tool": "nonexistent_tool", "args_keys": []}
+{"ts": 1782741236.103006, "event": "PreToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782741236.1045153, "event": "PostToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782741236.1218305, "event": "PreToolUse", "tool": "nonexistent_tool", "args_keys": []}
+{"ts": 1782741236.1234858, "event": "PostToolUse", "tool": "nonexistent_tool", "args_keys": []}
+{"ts": 1782741264.5274556, "event": "PreToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782741264.528964, "event": "PostToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782741264.5622838, "event": "PreToolUse", "tool": "nonexistent_tool", "args_keys": []}
+{"ts": 1782741264.5639913, "event": "PostToolUse", "tool": "nonexistent_tool", "args_keys": []}
+{"ts": 1782741300.6348262, "event": "PreToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782741300.641133, "event": "PostToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782741372.9074094, "event": "PreToolUse", "tool": "list_directory", "args_keys": ["path", "recursive"]}
+{"ts": 1782741372.9146683, "event": "PostToolUse", "tool": "list_directory", "args_keys": ["path", "recursive"]}
+{"ts": 1782743504.514385, "event": "PreToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782743504.516406, "event": "PostToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782743504.5412748, "event": "PreToolUse", "tool": "nonexistent_tool", "args_keys": []}
+{"ts": 1782743504.5428822, "event": "PostToolUse", "tool": "nonexistent_tool", "args_keys": []}
+{"ts": 1782743604.6306822, "event": "PreToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782743604.633198, "event": "PostToolUse", "tool": "read_file", "args_keys": ["path"]}
+{"ts": 1782743604.6497245, "event": "PreToolUse", "tool": "nonexistent_tool", "args_keys": []}
+{"ts": 1782743604.6502233, "event": "PostToolUse", "tool": "nonexistent_tool", "args_keys": []}

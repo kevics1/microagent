@@ -29,6 +29,11 @@ from microagent.skills import (
     list_skills, load_skill, write_skill, skills_dir,
     build_skill_handlers, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA,
 )
+from microagent.background import (
+    should_run_background, start_background_task,
+    collect_background_results, format_notifications, list_active_tasks,
+    kill_background_task, BackgroundTask, _active_tasks,
+)
 
 
 # ─── Modes ───────────────────────────────────────────────
@@ -395,3 +400,58 @@ class TestSkillHandlers:
     def test_schemas_defined(self):
         assert SKILL_LIST_SCHEMA["function"]["name"] == "skill_list"
         assert SKILL_LOAD_SCHEMA["function"]["name"] == "skill_load"
+
+
+# ─── Background Tasks ───────────────────────────────────
+
+class TestBackground:
+    def setup_method(self):
+        """Clear active tasks before each test."""
+        _active_tasks.clear()
+
+    def test_should_run_background_slow(self):
+        assert should_run_background("pip install numpy")
+        assert should_run_background("pytest -v")
+        assert should_run_background("npm install")
+
+    def test_should_not_run_background_fast(self):
+        assert not should_run_background("ls -la")
+        assert not should_run_background("echo hello")
+        assert not should_run_background("git status")
+
+    def test_start_and_collect(self, tmp_path):
+        bg_id = start_background_task("echo done", tmp_path)
+        assert bg_id.startswith("bg_")
+        import time
+        time.sleep(1)  # Wait for completion
+        results = collect_background_results()
+        assert len(results) == 1
+        assert results[0]["id"] == bg_id
+        assert "done" in results[0]["output"]
+
+    def test_list_active_tasks(self, tmp_path):
+        start_background_task("sleep 5", tmp_path)
+        tasks = list_active_tasks()
+        assert len(tasks) == 1
+        _active_tasks.clear()  # Cleanup
+
+    def test_format_notifications(self):
+        notifs = [{"id": "bg_abc", "command": "pytest", "status": "✅", "output": "3 passed"}]
+        text = format_notifications(notifs)
+        assert "task_notification" in text
+        assert "bg_abc" in text
+        assert "3 passed" in text
+
+    def test_format_notifications_empty(self):
+        assert format_notifications([]) == ""
+
+    def test_kill_task(self, tmp_path):
+        bg_id = start_background_task("sleep 30", tmp_path)
+        result = kill_background_task(bg_id)
+        assert "Cancelled" in result
+        # Should be removed from active
+        assert bg_id not in _active_tasks
+
+    def test_kill_nonexistent(self):
+        result = kill_background_task("bg_nope")
+        assert "not found" in result
