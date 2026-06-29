@@ -18,6 +18,7 @@ from microagent.todo import (
     TODO_FILE,
 )
 from microagent.modes import PLAN, ACT, is_read_only_command, MODE_INSTRUCTIONS
+from microagent.agent import handle_command
 from microagent.recovery import RecoveryState, retry_delay
 
 
@@ -43,6 +44,56 @@ class TestModes:
         assert not is_read_only_command("git commit -m 'x'")
 
 
+# ─── Handle Command ──────────────────────────────────────
+
+class FakeUI:
+    """Minimal UI that captures error messages."""
+    def __init__(self):
+        self.msgs = []
+    def error(self, msg):
+        self.msgs.append(msg)
+
+
+class TestHandleCommand:
+    def test_plan_switch(self):
+        ui = FakeUI()
+        mode, rest = handle_command("/plan", ACT, ui)
+        assert mode == PLAN
+        assert rest is None
+
+    def test_act_switch(self):
+        ui = FakeUI()
+        mode, rest = handle_command("/act", PLAN, ui)
+        assert mode == ACT
+        assert rest is None
+
+    def test_trailing_text_preserved(self):
+        ui = FakeUI()
+        mode, rest = handle_command("/plan 你能干什么", ACT, ui)
+        assert mode == PLAN
+        assert rest == "你能干什么"
+
+    def test_compact_without_messages(self):
+        ui = FakeUI()
+        mode, rest = handle_command("/compact", ACT, ui)
+        assert mode == ACT
+        assert any("not available" in m for m in ui.msgs)
+
+    def test_compact_with_messages(self):
+        ui = FakeUI()
+        msgs = [
+            {"role": "system", "content": "You are a helper"},
+            {"role": "user", "content": "hello " * 5000},
+        ]
+        # Without client/model, compact_pipeline still runs layers 1-3
+        mode, rest = handle_command("/compact", ACT, ui, messages=msgs)
+        assert mode == ACT
+        assert any("Compacted" in m for m in ui.msgs)
+
+    def test_quit(self):
+        ui = FakeUI()
+        mode, rest = handle_command("/quit", ACT, ui)
+        assert mode is None
 # ─── Compact ─────────────────────────────────────────────
 
 class TestCompact:

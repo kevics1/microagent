@@ -34,6 +34,7 @@ MAX_OUTPUT = 10000
 COMMANDS = {
     "/plan": "Switch to plan mode (read-only, no file modifications)",
     "/act": "Switch to act mode (full read/write/execute)",
+    "/compact": "Manually trigger context compaction",
     "/status": "Show current mode, todos, and stats",
     "/help": "Show available commands",
     "/quit": "Exit the session",
@@ -175,7 +176,11 @@ def agent_loop(
     ui.error(f"Reached max turns ({MAX_TURNS})")
 
 
-def handle_command(user_input: str, mode: str, ui: PlainUI | RichUI) -> tuple[str | None, str | None]:
+def handle_command(
+    user_input: str, mode: str, ui: PlainUI | RichUI,
+    messages: list[dict] | None = None,
+    client=None, model: str = "",
+) -> tuple[str | None, str | None]:
     """Handle slash commands. Returns (new_mode_or_None, remaining_text_or_None).
 
     remaining_text is the part after the command, e.g. "/plan 你能干什么" → "你能干什么".
@@ -191,9 +196,23 @@ def handle_command(user_input: str, mode: str, ui: PlainUI | RichUI) -> tuple[st
     elif cmd == "/act":
         ui.error("Switched to ACT mode (full access)")
         return ACT, rest
+    elif cmd == "/compact":
+        if messages is not None:
+            before = estimate_tokens(messages)
+            compacted = compact_pipeline(messages, DEFAULT_BUDGET, client, model)
+            messages.clear()
+            messages.extend(compacted)
+            after = estimate_tokens(messages)
+            ui.error(f"Compacted: {before} → {after} tokens")
+        else:
+            ui.error("Compact not available (no messages)")
+        return mode, rest
     elif cmd == "/status":
         todos = todo_read()
-        ui.error(f"Mode: {mode.upper()} | Todos: {len(todos)} tasks")
+        token_info = ""
+        if messages is not None:
+            token_info = f" | Tokens: ~{estimate_tokens(messages)}"
+        ui.error(f"Mode: {mode.upper()}{token_info} | Todos: {len(todos)} tasks")
         if todos:
             ui.error(format_todos(todos))
         return mode, rest
@@ -226,7 +245,7 @@ def run_session(client: OpenAI, model: str, workdir: Path, ui: PlainUI | RichUI)
 
         # Handle slash commands
         if user_input.strip().startswith("/"):
-            new_mode, rest = handle_command(user_input.strip(), mode, ui)
+            new_mode, rest = handle_command(user_input.strip(), mode, ui, messages, client, model)
             if new_mode is None:
                 break
             mode = new_mode
