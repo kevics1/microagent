@@ -38,10 +38,25 @@ microagent --task "任务描述" --dir ./项目目录
 
 ### 环境变量
 
+配置API密钥，两种方式（二选一）：
+
+**方式1：.env文件（推荐）**
+```bash
+cp .env.example .env
+# 编辑 .env，填入你的 API key
+```
+
+**方式2：环境变量**
+```bash
+export OPENAI_API_KEY="your-key"
+export OPENAI_BASE_URL="https://api.openai.com/v1"  # 可选
+```
+
 | 变量 | 必需 | 说明 |
 |------|------|------|
 | `OPENAI_API_KEY` | ✅ | API密钥 |
 | `OPENAI_BASE_URL` | ❌ | API地址，默认 `https://api.openai.com/v1` |
+| `DEFAULT_MODEL` | ❌ | 默认模型，覆盖 `gpt-4o-mini` |
 
 ### 使用示例
 

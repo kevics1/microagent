@@ -8,6 +8,7 @@ Reference: coding-agent-harness s01
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -19,6 +20,29 @@ from microagent.tools import TOOLS, build_tool_handlers
 
 MAX_TURNS = 30  # Prevent infinite loop
 MAX_OUTPUT = 10000  # Truncate tool results
+
+
+def load_dotenv() -> None:
+    """Load .env file into os.environ if present.
+
+    Why: users store API keys in .env instead of exporting every time.
+    Only sets variables not already in env — explicit env vars take precedence.
+    """
+    for candidate in [Path(".env"), Path(__file__).resolve().parents[3] / ".env"]:
+        if candidate.exists():
+            for line in candidate.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                key, value = key.strip(), value.strip()
+                # Strip quotes
+                if value and value[0] == value[-1] in ('"', "'"):
+                    value = value[1:-1]
+                # Env vars take precedence over .env
+                if key and key not in os.environ:
+                    os.environ[key] = value
+            return
 
 
 def agent_loop(
@@ -94,10 +118,13 @@ def agent_loop(
 
 
 def main():
+    load_dotenv()
+
     parser = argparse.ArgumentParser(description="MicroAgent — minimal file-system agent")
     parser.add_argument("--task", "-t", required=True, help="Task description")
     parser.add_argument("--dir", "-d", default=".", help="Workspace directory (default: .)")
-    parser.add_argument("--model", "-m", default="gpt-4o-mini", help="Model name (default: gpt-4o-mini)")
+    default_model = os.environ.get("DEFAULT_MODEL", "gpt-4o-mini")
+    parser.add_argument("--model", "-m", default=default_model, help=f"Model name (default: {default_model})")
     args = parser.parse_args()
 
     workdir = Path(args.dir).resolve()
