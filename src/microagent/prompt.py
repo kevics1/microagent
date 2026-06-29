@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable
 
+from microagent.modes import PLAN, ACT, MODE_INSTRUCTIONS
 from microagent.todo import todo_read, format_todos
 
 
@@ -30,6 +31,11 @@ Rules:
 
 def section_workspace(workdir: str) -> str:
     return f"Workspace: {workdir}"
+
+
+def section_mode(mode: str) -> str:
+    """Mode instruction — plan or act."""
+    return MODE_INSTRUCTIONS.get(mode, MODE_INSTRUCTIONS[ACT])
 
 
 def section_todos() -> str:
@@ -57,6 +63,7 @@ def section_tools_summary() -> str:
 PROMPT_SECTIONS: list[tuple[str, str | Callable]] = [
     ("identity", lambda ctx: section_identity()),
     ("workspace", lambda ctx: section_workspace(ctx.get("workdir", "."))),
+    ("mode", lambda ctx: section_mode(ctx.get("mode", ACT))),
     ("tools", lambda ctx: section_tools_summary()),
     ("todos", lambda ctx: section_todos()),
 ]
@@ -65,7 +72,7 @@ PROMPT_SECTIONS: list[tuple[str, str | Callable]] = [
 def build_system_prompt(context: dict) -> str:
     """Assemble system prompt from sections at runtime.
 
-    Why: prompt must reflect current state (active todos, workspace, etc.)
+    Why: prompt must reflect current state (active todos, workspace, mode, etc.)
     not static text. Empty sections omitted to save tokens.
     """
     sections = []

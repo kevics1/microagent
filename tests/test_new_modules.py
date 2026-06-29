@@ -17,7 +17,30 @@ from microagent.todo import (
     todo_write, todo_read, format_todos, todo_reminder,
     TODO_FILE,
 )
+from microagent.modes import PLAN, ACT, is_read_only_command, MODE_INSTRUCTIONS
 from microagent.recovery import RecoveryState, retry_delay
+
+
+# ─── Modes ───────────────────────────────────────────────
+
+class TestModes:
+    def test_plan_mode_has_instruction(self):
+        assert "PLAN" in MODE_INSTRUCTIONS[PLAN]
+        assert "NOT" in MODE_INSTRUCTIONS[PLAN]
+
+    def test_act_mode_has_instruction(self):
+        assert "ACT" in MODE_INSTRUCTIONS[ACT]
+
+    def test_read_only_commands(self):
+        assert is_read_only_command("ls -la")
+        assert is_read_only_command("git status")
+        assert is_read_only_command("cat main.py")
+        assert is_read_only_command("grep -r 'bug' .")
+
+    def test_mutating_commands_blocked(self):
+        assert not is_read_only_command("pip install foo")
+        assert not is_read_only_command("rm file.txt")
+        assert not is_read_only_command("git commit -m 'x'")
 
 
 # ─── Compact ─────────────────────────────────────────────

@@ -19,15 +19,25 @@ from microagent.hooks import (
     PRE_TOOL_USE, POST_TOOL_USE, STOP, USER_PROMPT_SUBMIT,
     HookRegistry, HookEvent, create_default_hooks,
 )
+from microagent.modes import PLAN, ACT, is_read_only_command
 from microagent.prompt import build_system_prompt
 from microagent.recovery import RecoveryState, call_llm_with_recovery
 from microagent.stream import collect_stream
-from microagent.todo import todo_reminder, todo_write_handler, TODO_TOOL_SCHEMA
+from microagent.todo import todo_reminder, todo_write_handler, TODO_TOOL_SCHEMA, todo_read, format_todos
 from microagent.tools import TOOLS, build_tool_handlers
 from microagent.ui import PlainUI, RichUI, create_ui
 
-MAX_TURNS = 30  # Prevent infinite loop
-MAX_OUTPUT = 10000  # Truncate tool results
+MAX_TURNS = 30
+MAX_OUTPUT = 10000
+
+# Commands available in interactive mode
+COMMANDS = {
+    "/plan": "Switch to plan mode (read-only, no file modifications)",
+    "/act": "Switch to act mode (full read/write/execute)",
+    "/status": "Show current mode, todos, and stats",
+    "/help": "Show available commands",
+    "/quit": "Exit the session",
+}
 
 
 def load_dotenv() -> None:
@@ -56,11 +66,9 @@ def agent_loop(
     ui: PlainUI | RichUI | None = None,
     hooks: HookRegistry | None = None,
     recovery_state: RecoveryState | None = None,
+    mode: str = ACT,
 ) -> None:
-    """Core loop: LLM call → check tool_calls → execute → append → continue.
-
-    Now with: compact, error recovery, hooks, todo reminder.
-    """
+    """Core loop: LLM call → check tool_calls → execute → append → continue."""
     if ui is None:
         ui = PlainUI()
     if hooks is None:
@@ -74,26 +82,28 @@ def agent_loop(
         if turn > 0:
             ui.turn(turn + 1)
 
-        # Inject todo reminder into messages (nag pattern)
+        # Inject todo reminder
         reminder = todo_reminder()
         if reminder:
-            # Append as system-level nudge before LLM call
             messages.append({"role": "user", "content": reminder})
 
-        # Compact pipeline before LLM call
+        # Compact pipeline
         if estimate_tokens(messages) > DEFAULT_BUDGET:
             compacted = compact_pipeline(messages, DEFAULT_BUDGET, client, model)
             messages.clear()
             messages.extend(compacted)
 
-        # 1. Call LLM (streaming) with error recovery
+        # Rebuild system prompt with current mode
+        messages[0] = {"role": "system", "content": build_system_prompt({"workdir": str(messages[0].get("content", "")), "mode": mode})}
+
+        # 1. Call LLM
         stream = call_llm_with_recovery(
             client, model, messages, tools,
             stream=True, state=recovery_state,
             compact_fn=compact_fn, ui=ui,
         )
 
-        # 2. Collect response — stream tokens through UI
+        # 2. Collect response
         tool_calls, text_content = collect_stream(stream, on_token=ui.stream_token)
         if text_content:
             ui.stream_end()
@@ -120,10 +130,23 @@ def agent_loop(
             except json.JSONDecodeError:
                 fn_args = {}
 
-            # PreToolUse hook (can block)
-            hook_result = hooks.trigger(
-                PRE_TOOL_USE, tool_name=fn_name, tool_args=fn_args
-            )
+            # Plan mode: block write_file and mutating commands
+            if mode == PLAN:
+                if fn_name == "write_file":
+                    result = f"⛔ BLOCKED: write_file not allowed in plan mode. Switch to act mode with /act"
+                    ui.tool_call(fn_name, fn_args)
+                    ui.tool_result(result)
+                    messages.append({"role": "tool", "tool_call_id": tool_call_id, "content": result})
+                    continue
+                if fn_name == "run_command" and not is_read_only_command(fn_args.get("command", "")):
+                    result = f"⛔ BLOCKED: mutating command not allowed in plan mode. Switch to act mode with /act"
+                    ui.tool_call(fn_name, fn_args)
+                    ui.tool_result(result)
+                    messages.append({"role": "tool", "tool_call_id": tool_call_id, "content": result})
+                    continue
+
+            # PreToolUse hook
+            hook_result = hooks.trigger(PRE_TOOL_USE, tool_name=fn_name, tool_args=fn_args)
             if hook_result and hook_result.blocked:
                 result = hook_result.block_message
                 ui.tool_call(fn_name, fn_args)
@@ -146,36 +169,70 @@ def agent_loop(
 
             ui.tool_result(result)
 
-            # PostToolUse hook
             hooks.trigger(POST_TOOL_USE, tool_name=fn_name, tool_args=fn_args, tool_result=result)
-
             messages.append({"role": "tool", "tool_call_id": tool_call_id, "content": result})
 
     ui.error(f"Reached max turns ({MAX_TURNS})")
 
 
-def run_session(client: OpenAI, model: str, workdir: Path, ui: PlainUI | RichUI) -> None:
-    """Run an interactive session — user can give multiple tasks in sequence."""
-    handlers = build_tool_handlers(workdir)
-    # Add todo_write handler
-    handlers["todo_write"] = todo_write_handler
+def handle_command(cmd: str, mode: str, ui: PlainUI | RichUI) -> str | None:
+    """Handle slash commands. Returns new mode or None to exit."""
+    cmd = cmd.strip().lower()
 
+    if cmd == "/plan":
+        ui.error("Switched to PLAN mode (read-only)")
+        return PLAN
+    elif cmd == "/act":
+        ui.error("Switched to ACT mode (full access)")
+        return ACT
+    elif cmd == "/status":
+        todos = todo_read()
+        ui.error(f"Mode: {mode.upper()} | Todos: {len(todos)} tasks")
+        if todos:
+            ui.error(format_todos(todos))
+        return mode
+    elif cmd == "/help":
+        for k, v in COMMANDS.items():
+            ui.error(f"  {k:8s} {v}")
+        return mode
+    elif cmd == "/quit":
+        return None
+    else:
+        ui.error(f"Unknown command: {cmd}. Type /help for commands.")
+        return mode
+
+
+def run_session(client: OpenAI, model: str, workdir: Path, ui: PlainUI | RichUI) -> None:
+    """Run an interactive session with mode switching."""
+    handlers = build_tool_handlers(workdir)
+    handlers["todo_write"] = todo_write_handler
     all_tools = TOOLS + [TODO_TOOL_SCHEMA]
+
+    mode = ACT
     messages = [
-        {"role": "system", "content": build_system_prompt({"workdir": str(workdir)})},
+        {"role": "system", "content": build_system_prompt({"workdir": str(workdir), "mode": mode})},
     ]
 
     while True:
-        task = ui.prompt_input()
-        if not task.strip():
+        user_input = ui.prompt_input()
+        if not user_input.strip():
             break
 
-        # UserPromptSubmit hook
-        hooks = create_default_hooks()
-        hooks.trigger(USER_PROMPT_SUBMIT, user_input=task)
+        # Handle slash commands
+        if user_input.strip().startswith("/"):
+            result = handle_command(user_input.strip(), mode, ui)
+            if result is None:
+                break
+            mode = result
+            # Rebuild system prompt with new mode
+            messages[0] = {"role": "system", "content": build_system_prompt({"workdir": str(workdir), "mode": mode})}
+            continue
 
-        messages.append({"role": "user", "content": task})
-        agent_loop(client, model, messages, all_tools, handlers, ui=ui, hooks=hooks)
+        # Normal task input
+        hooks = create_default_hooks()
+        hooks.trigger(USER_PROMPT_SUBMIT, user_input=user_input)
+        messages.append({"role": "user", "content": user_input})
+        agent_loop(client, model, messages, all_tools, handlers, ui=ui, hooks=hooks, mode=mode)
 
     ui.done()
 
@@ -188,6 +245,7 @@ def main():
     parser.add_argument("--dir", "-d", default=".", help="Workspace directory (default: .)")
     default_model = os.environ.get("DEFAULT_MODEL", "gpt-4o-mini")
     parser.add_argument("--model", "-m", default=default_model, help=f"Model name (default: {default_model})")
+    parser.add_argument("--plan", action="store_true", help="Start in plan mode (read-only)")
     args = parser.parse_args()
 
     workdir = Path(args.dir).resolve()
@@ -198,24 +256,23 @@ def main():
     ui = create_ui()
     client = OpenAI()
 
-    # Build tools + handlers (including todo_write)
     handlers = build_tool_handlers(workdir)
     handlers["todo_write"] = todo_write_handler
     all_tools = TOOLS + [TODO_TOOL_SCHEMA]
 
+    initial_mode = PLAN if args.plan else ACT
+
     if args.task:
-        # Single-task mode
         ui.header(str(workdir), args.task, args.model)
         messages = [
-            {"role": "system", "content": build_system_prompt({"workdir": str(workdir)})},
+            {"role": "system", "content": build_system_prompt({"workdir": str(workdir), "mode": initial_mode})},
             {"role": "user", "content": args.task},
         ]
-        agent_loop(client, args.model, messages, all_tools, handlers, ui=ui)
+        agent_loop(client, args.model, messages, all_tools, handlers, ui=ui, mode=initial_mode)
         ui.done()
     else:
-        # Interactive mode
         ui.header(str(workdir), "(interactive)", args.model)
-        ui.interactive_hint()
+        ui.error(f"Mode: {initial_mode.upper()} | Commands: /plan /act /status /help /quit")
         run_session(client, args.model, workdir, ui)
 
 
