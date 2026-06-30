@@ -68,6 +68,15 @@ from microagent.tasks import (
 from microagent.todo import todo_reminder, todo_write_handler, TODO_TOOL_SCHEMA, todo_read, format_todos
 from microagent.tools import TOOLS, build_tool_handlers
 from microagent.ui import PlainUI, RichUI, create_ui
+from microagent.cron import (
+    CRON_ADD_SCHEMA, CRON_REMOVE_SCHEMA, CRON_LIST_SCHEMA,
+    CronScheduler, build_cron_handlers,
+)
+from microagent.model_fallback import (
+    MODEL_GROUP_SET_SCHEMA, MODEL_GROUP_LIST_SCHEMA,
+    MODEL_GROUP_SWITCH_SCHEMA, MODEL_GROUP_REMOVE_SCHEMA,
+    ModelFallback, build_model_handlers,
+)
 
 # ── Shared tool schema list (single source of truth) ──
 
@@ -81,6 +90,9 @@ EXTENDED_TOOL_SCHEMAS = [
     AUTO_START_SCHEMA, AUTO_STOP_SCHEMA, AUTO_STATUS_SCHEMA,
     WT_CREATE_SCHEMA, WT_REMOVE_SCHEMA, WT_LIST_SCHEMA, WT_KEEP_SCHEMA,
     SESSION_SAVE_SCHEMA, SESSION_LIST_SCHEMA, TOKEN_STATS_SCHEMA,
+    CRON_ADD_SCHEMA, CRON_REMOVE_SCHEMA, CRON_LIST_SCHEMA,
+    MODEL_GROUP_SET_SCHEMA, MODEL_GROUP_LIST_SCHEMA,
+    MODEL_GROUP_SWITCH_SCHEMA, MODEL_GROUP_REMOVE_SCHEMA,
 ]
 
 ALL_TOOL_SCHEMAS = TOOLS + EXTENDED_TOOL_SCHEMAS
@@ -106,6 +118,12 @@ def _register_all_handlers(
     handlers.update(build_auto_handlers(workdir, lambda tid, subj: f"[auto] {subj} done"))
     handlers.update(build_session_handlers(workdir, messages, session_id))
     handlers.update(build_token_handlers(tracker))
+    # P3-14: Cron scheduler
+    _cron = CronScheduler(workdir)
+    handlers.update(build_cron_handlers(_cron))
+    # P3-15: Model fallback
+    _fallback = ModelFallback(workdir)
+    handlers.update(build_model_handlers(_fallback))
 
 MAX_TURNS = 30
 MAX_OUTPUT = 10000

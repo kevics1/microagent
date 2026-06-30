@@ -8,9 +8,9 @@ WORKDIR = Path("F:/Desktop/harness/examples/test_project").resolve()
 
 
 class TestToolSchema:
-    def test_five_tools_defined(self):
+    def test_tools_defined(self):
         names = [t["function"]["name"] for t in TOOLS]
-        assert names == ["read_file", "write_file", "list_directory", "search_files", "run_command"]
+        assert names == ["read_file", "write_file", "list_directory", "search_files", "edit_file", "glob_files", "run_command"]
 
     def test_each_tool_has_required_params(self):
         for t in TOOLS:

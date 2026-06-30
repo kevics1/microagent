@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from microagent.tools.file_ops import list_directory, read_file, write_file
+from microagent.tools.file_ops import edit_file, glob_files, list_directory, read_file, write_file
 from microagent.tools.search import search_files
 from microagent.tools.shell import run_command
 
@@ -72,6 +72,38 @@ TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "edit_file",
+            "description": "Replace old_string with new_string in a file. Precise editing without rewriting entire file. Fails if old_string not found or not unique (unless replace_all=true).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative path from workspace root"},
+                    "old_string": {"type": "string", "description": "Exact text to find and replace"},
+                    "new_string": {"type": "string", "description": "Replacement text"},
+                    "replace_all": {"type": "boolean", "description": "Replace all occurrences instead of requiring unique match (default false)"},
+                },
+                "required": ["path", "old_string", "new_string"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "glob_files",
+            "description": "Find files matching a glob pattern. Supports ** for recursive matching.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string", "description": "Glob pattern (e.g. '**/*.py', 'src/**/*.ts')"},
+                    "path": {"type": "string", "description": "Directory to search in (default '.')"},
+                },
+                "required": ["pattern"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "run_command",
             "description": "Run a shell command in the workspace directory. Returns stdout+stderr.",
             "parameters": {
@@ -93,7 +125,9 @@ def build_tool_handlers(workdir: Path) -> dict[str, callable]:
     return {
         "read_file": lambda **kw: read_file(workdir=workdir, **kw),
         "write_file": lambda **kw: write_file(workdir=workdir, **kw),
+        "edit_file": lambda **kw: edit_file(workdir=workdir, **kw),
         "list_directory": lambda **kw: list_directory(workdir=workdir, **kw),
+        "glob_files": lambda **kw: glob_files(workdir=workdir, **kw),
         "search_files": lambda **kw: search_files(workdir=workdir, **kw),
         "run_command": lambda **kw: run_command(workdir=workdir, **kw),
     }
