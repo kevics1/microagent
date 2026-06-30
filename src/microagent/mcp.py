@@ -2,6 +2,7 @@
 
 Naming convention: mcp__{server}__{tool} — prevents name collisions.
 Teaching version uses stdio transport (subprocess JSON-RPC).
+Config persistence: .microagent/mcp.json — auto-connected on startup.
 
 Reference: coding-agent-harness s19
 """
@@ -38,10 +39,11 @@ class MCPClient:
     Teaching version uses stdio transport with subprocess.
     """
 
-    def __init__(self, name: str, command: str, args: list[str] | None = None):
+    def __init__(self, name: str, command: str, args: list[str] | None = None, cwd: str | None = None):
         self.name = name
         self.command = command
         self.args = args or []
+        self.cwd = cwd
         self.tools: list[dict] = []
         self.handlers: dict[str, Callable] = {}
         self._process: subprocess.Popen | None = None
@@ -58,6 +60,7 @@ class MCPClient:
                 stderr=subprocess.PIPE,
                 text=True,
                 bufsize=1,
+                cwd=self.cwd,
             )
         except FileNotFoundError:
             return f"Error: command '{self.command}' not found"
@@ -84,7 +87,7 @@ class MCPClient:
                 tool_name = tool.get("name", "")
                 if tool_name:
                     mcp_name = normalize_mcp_name(self.name, tool_name)
-                    self.handlers[mcp_name] = lambda input_args, tn=tool_name: self._call_tool(tn, input_args)
+                    self.handlers[mcp_name] = self._make_handler(tool_name)
 
         return f"Connected to {self.name}: {len(self.tools)} tools discovered"
 
@@ -100,6 +103,12 @@ class MCPClient:
         self.tools = []
         self.handlers = {}
         return f"Disconnected from {self.name}"
+
+    def _make_handler(self, tool_name: str) -> Callable:
+        """Create a handler that accepts **kwargs (matches agent dispatch)."""
+        def handler(**kwargs):
+            return self._call_tool(tool_name, kwargs)
+        return handler
 
     def _call_tool(self, tool_name: str, arguments: dict) -> str:
         """Call a tool on the MCP server."""
@@ -188,12 +197,12 @@ class MCPClient:
         return schemas
 
 
-def connect_mcp_server(name: str, command: str, args: list[str] | None = None) -> str:
+def connect_mcp_server(name: str, command: str, args: list[str] | None = None, cwd: str | None = None) -> str:
     """Connect to an MCP server and register its tools."""
     if name in _mcp_clients:
         return f"MCP server '{name}' already connected"
 
-    client = MCPClient(name, command, args)
+    client = MCPClient(name, command, args, cwd=cwd)
     result = client.connect()
 
     if "Error" in result:
@@ -291,15 +300,39 @@ MCP_LIST_SCHEMA = {
 }
 
 
-def build_mcp_handlers() -> dict:
+def build_mcp_handlers(workdir: Path) -> dict:
     """Build MCP management tool handlers."""
     return {
         "mcp_connect": lambda **kwargs: connect_mcp_server(
-            kwargs.get("name", ""), kwargs.get("command", ""), kwargs.get("args")
+            kwargs.get("name", ""), kwargs.get("command", ""), kwargs.get("args"),
+            cwd=str(workdir),
         ),
         "mcp_disconnect": lambda **kwargs: disconnect_mcp_server(kwargs.get("name", "")),
         "mcp_list": lambda **kwargs: _handle_mcp_list(),
     }
+
+
+def load_mcp_config(workdir: Path) -> list[dict]:
+    """Read .microagent/mcp.json — returns [] if missing or broken."""
+    p = workdir / ".microagent" / "mcp.json"
+    if not p.exists():
+        return []
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return []
+
+
+def auto_connect_mcp_servers(workdir: Path) -> list[str]:
+    """Read mcp.json and connect all servers. Returns status messages."""
+    results = []
+    for cfg in load_mcp_config(workdir):
+        name = cfg.get("name", "")
+        command = cfg.get("command", "")
+        args = cfg.get("args")
+        if name and command:
+            results.append(connect_mcp_server(name, command, args, cwd=str(workdir)))
+    return results
 
 
 def _handle_mcp_list() -> str:

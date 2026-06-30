@@ -69,7 +69,17 @@ def section_tools_summary() -> str:
 - task_complete: Mark an in_progress task as completed
 - mcp_connect: Connect to an MCP server for external tools
 - mcp_disconnect: Disconnect from an MCP server
-- mcp_list: List connected MCP servers"""
+- mcp_list: List connected MCP servers
+- team_send: Send message to a teammate
+- team_receive: Check inbox for messages
+- team_list: List teammate inboxes
+- auto_start: Start autonomous agent (auto-claims tasks)
+- auto_stop: Stop autonomous agent
+- auto_status: Show autonomous agents status
+- wt_create: Create isolated git worktree
+- wt_remove: Remove worktree
+- wt_list: List worktrees
+- wt_keep: Keep worktree for review"""
 
 
 def section_memories(memories: str) -> str:
