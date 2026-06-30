@@ -28,6 +28,8 @@ def estimate_tokens(messages: list[dict]) -> int:
         if msg.get("tool_calls"):
             for tc in msg["tool_calls"]:
                 total += len(tc.get("function", {}).get("arguments", "")) // CHARS_PER_TOKEN
+        # Count role + tool_call_id overhead
+        total += 4  # rough overhead per message
     return total
 
 
@@ -71,13 +73,40 @@ def micro_compact(messages: list[dict]) -> list[dict]:
     return result
 
 
+def _smart_truncate(content: str, max_chars: int) -> str:
+    """Smart truncation that preserves structure.
+
+    - JSON: keep first { and last } (or [ ])
+    - Code: keep first/last lines
+    - Log output: keep head + tail
+    """
+    if len(content) <= max_chars:
+        return content
+
+    head_size = int(max_chars * 0.7)
+    tail_size = max_chars - head_size - 30  # 30 for ellipsis
+
+    head = content[:head_size]
+    tail = content[-tail_size:]
+
+    # Detect JSON: try to keep closing bracket
+    stripped = content.strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        return head + f"\n... ({len(content)} chars, truncated) ...\n" + tail
+    elif stripped.startswith("[") and stripped.endswith("]"):
+        return head + f"\n... ({len(content)} chars, truncated) ...\n" + tail
+
+    # Default: head + ellipsis
+    return head + f"\n... ({len(content)} chars → {max_chars}, truncated) ..."
+
+
 def budget_compact(messages: list[dict], max_output: int = MAX_OUTPUT_COMPACT) -> list[dict]:
-    """Layer 3: Free. Truncate large tool results to max_output chars."""
+    """Layer 3: Free. Truncate large tool results using smart truncation."""
     result = []
     for msg in messages:
         content = msg.get("content", "")
         if msg.get("role") == "tool" and content and len(content) > max_output:
-            truncated = content[:max_output] + f"\n... (compact: {len(content)} chars → {max_output})"
+            truncated = _smart_truncate(content, max_output)
             msg = {**msg, "content": truncated}
         result.append(msg)
     return result

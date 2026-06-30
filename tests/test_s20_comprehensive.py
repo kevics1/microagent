@@ -75,8 +75,8 @@ class TestLoopAndTools:
             ]
             with patch("microagent.agent.collect_stream") as mock_collect:
                 mock_collect.side_effect = [
-                    ([tc], ""),      # first: has tool_calls
-                    ([], "Done!"),   # second: no tool_calls, done
+                    ([tc], "", {}),      # first: has tool_calls
+                    ([], "Done!", {}),   # second: no tool_calls, done
                 ]
                 from microagent.tools import build_tool_handlers
                 handlers = build_tool_handlers(tmp_path)

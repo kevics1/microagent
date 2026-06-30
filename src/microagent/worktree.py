@@ -51,6 +51,11 @@ def create_worktree(workdir: Path, name: str, task_id: str = "") -> str:
     if err:
         return f"Error: {err}"
 
+    # Check if workdir is a git repo
+    ok, _ = _run_git(["rev-parse", "--git-dir"], cwd=workdir)
+    if not ok:
+        return "Error: not a git repository. Initialize with 'git init' first."
+
     path = worktrees_dir(workdir) / name
     if path.exists():
         return f"Error: worktree '{name}' already exists"
@@ -114,16 +119,31 @@ def get_worktree_path(workdir: Path, name: str) -> str | None:
 
 
 def _count_worktree_changes(path: Path) -> tuple[int, int]:
-    """Count uncommitted files and unpushed commits."""
+    """Count uncommitted files and unpushed commits.
+
+    Fallback: if no upstream is configured, count all commits on the branch
+    that are not on any remote-tracking branch.
+    """
     files = 0
     ok, out = _run_git(["status", "--porcelain"], cwd=path)
     if ok and out:
         files = len(out.strip().split("\n"))
 
     commits = 0
+    # Try upstream-based count first
     ok, out = _run_git(["log", "@{u}..HEAD", "--oneline"], cwd=path)
     if ok and out:
         commits = len(out.strip().split("\n"))
+    else:
+        # Fallback: no upstream — count commits not on any remote branch
+        ok, out = _run_git(["log", "HEAD", "--oneline", "-10"], cwd=path)
+        if ok and out:
+            # Check if any remote tracking exists
+            ok2, _ = _run_git(["rev-parse", "--abbrev-ref", "@{u}"], cwd=path)
+            if not ok2:
+                # No upstream at all — report total local commits (capped)
+                commits = len(out.strip().split("\n"))
+            # else: upstream exists but log failed for other reason — 0
 
     return files, commits
 

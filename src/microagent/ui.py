@@ -69,6 +69,8 @@ class RichUI:
 
     def __init__(self) -> None:
         self.console = Console()
+        self._live: Live | None = None
+        self._stream_text: str = ""
 
     def header(self, workdir: str, task: str, model: str) -> None:
         self.console.print()
@@ -82,10 +84,24 @@ class RichUI:
         self.console.rule(f"[bold cyan]Turn {n}[/]")
 
     def stream_token(self, token: str) -> None:
-        self.console.print(token, end="", highlight=False)
+        """Stream token with Rich Live for smooth rendering."""
+        if HAS_RICH:
+            if self._live is None:
+                self._live = Live("", console=self.console, vertical_overflow="visible", transient=True)
+                self._live.start()
+            self._stream_text += token
+            self._live.update(Text(self._stream_text))
+        else:
+            print(token, end="", flush=True)
 
     def stream_end(self) -> None:
-        self.console.print()
+        """Finish streaming — print final text and stop Live."""
+        if self._live:
+            self._live.stop()
+            self._live = None
+        if self._stream_text:
+            self.console.print(Text(self._stream_text))
+            self._stream_text = ""
 
     def tool_call(self, name: str, args: dict) -> None:
         import json

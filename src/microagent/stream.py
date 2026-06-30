@@ -12,7 +12,7 @@ from typing import Callable
 def collect_stream(
     stream,
     on_token: Callable[[str], None] | None = None,
-) -> tuple[list[dict], str]:
+) -> tuple[list[dict], str, dict]:
     """Collect tool_calls and text content from a streaming response.
 
     Args:
@@ -20,13 +20,22 @@ def collect_stream(
         on_token: Callback for each streamed text token. If None, prints to stdout.
 
     Returns:
-        (tool_calls, text_content) where tool_calls is a list of
-        dicts matching OpenAI's tool_calls message format.
+        (tool_calls, text_content, usage) where tool_calls is a list of
+        dicts matching OpenAI's tool_calls message format, and usage is
+        {"input_tokens": int, "output_tokens": int} or {}.
     """
     tool_call_deltas: dict[int, dict] = {}
     text_parts: list[str] = []
+    usage: dict = {}
 
     for chunk in stream:
+        # Extract usage from final chunk (stream_options include_usage)
+        if hasattr(chunk, "usage") and chunk.usage:
+            usage = {
+                "input_tokens": getattr(chunk.usage, "prompt_tokens", 0) or 0,
+                "output_tokens": getattr(chunk.usage, "completion_tokens", 0) or 0,
+            }
+
         if not chunk.choices:
             continue
         delta = chunk.choices[0].delta
@@ -66,4 +75,4 @@ def collect_stream(
             }
         )
 
-    return tool_calls, text_content
+    return tool_calls, text_content, usage

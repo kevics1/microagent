@@ -48,38 +48,54 @@ def section_todos() -> str:
 
 
 def section_tools_summary() -> str:
-    """Brief description of all available tools."""
-    return """## Available Tools
-- read_file: Read file content with line numbers
-- write_file: Write content to file (overwrites)
-- list_directory: List files and directories
-- search_files: Search with regex in files
-- run_command: Run shell command (slow commands auto-run in background)
-- todo_write: Update task plan (replaces entire list)
-- memory_write: Save durable fact to memory for future sessions
-- memory_read: Read memory files or list all memories
-- subagent_spawn: Spawn isolated subagent for a sub-task (returns conclusion only)
-- skill_list: List available skills
-- skill_load: Load full skill content on demand
-- bg_list: List running background tasks
-- bg_kill: Cancel a background task
-- task_create: Create a persistent task with optional dependencies
-- task_list: List all tasks with status
-- task_claim: Claim a pending task (set in_progress)
-- task_complete: Mark an in_progress task as completed
-- mcp_connect: Connect to an MCP server for external tools
-- mcp_disconnect: Disconnect from an MCP server
-- mcp_list: List connected MCP servers
-- team_send: Send message to a teammate
-- team_receive: Check inbox for messages
-- team_list: List teammate inboxes
-- auto_start: Start autonomous agent (auto-claims tasks)
-- auto_stop: Stop autonomous agent
-- auto_status: Show autonomous agents status
-- wt_create: Create isolated git worktree
-- wt_remove: Remove worktree
-- wt_list: List worktrees
-- wt_keep: Keep worktree for review"""
+    """Brief description of all available tools — auto-updated from registered schemas."""
+    # Tool descriptions from schema registry
+    from microagent.mcp import get_all_mcp_schemas
+    tool_descriptions = [
+        "- read_file: Read file content with line numbers",
+        "- write_file: Write content to file (overwrites)",
+        "- list_directory: List files and directories",
+        "- search_files: Search with regex in files",
+        "- run_command: Run shell command (slow commands auto-run in background)",
+        "- todo_write: Update task plan (replaces entire list)",
+        "- memory_write: Save durable fact to memory for future sessions",
+        "- memory_read: Read memory files or list all memories",
+        "- subagent_spawn: Spawn isolated subagent for a sub-task (returns conclusion only)",
+        "- skill_list: List available skills",
+        "- skill_load: Load full skill content on demand",
+        "- bg_list: List running background tasks",
+        "- bg_kill: Cancel a background task",
+        "- task_create: Create a persistent task with optional dependencies",
+        "- task_list: List all tasks with status",
+        "- task_claim: Claim a pending task (set in_progress)",
+        "- task_complete: Mark an in_progress task as completed",
+        "- mcp_connect: Connect to an MCP server for external tools",
+        "- mcp_disconnect: Disconnect from an MCP server",
+        "- mcp_list: List connected MCP servers",
+        "- team_send: Send message to a teammate",
+        "- team_receive: Check inbox for messages",
+        "- team_list: List teammate inboxes",
+        "- auto_start: Start autonomous agent (auto-claims tasks)",
+        "- auto_stop: Stop autonomous agent",
+        "- auto_status: Show autonomous agents status",
+        "- wt_create: Create isolated git worktree",
+        "- wt_remove: Remove worktree",
+        "- wt_list: List worktrees",
+        "- wt_keep: Keep worktree for review",
+        "- session_save: Save current conversation for later resume",
+        "- session_list: List saved sessions",
+        "- token_stats: Show token usage and cost estimate",
+    ]
+    # Add MCP tools dynamically
+    mcp_schemas = get_all_mcp_schemas()
+    for schema in mcp_schemas:
+        fn = schema.get("function", {})
+        name = fn.get("name", "")
+        desc = fn.get("description", "")[:60]
+        if name:
+            tool_descriptions.append(f"- {name}: {desc}")
+
+    return "## Available Tools\n" + "\n".join(tool_descriptions)
 
 
 def section_memories(memories: str) -> str:
@@ -110,15 +126,57 @@ PROMPT_SECTIONS: list[tuple[str, str | Callable]] = [
     ("todos", lambda ctx: section_todos()),
 ]
 
+# Sections that can be disabled — reset per session to avoid cross-session pollution
+_disabled_sections: set[str] = set()
+
+
+def disable_section(name: str) -> None:
+    """Disable a prompt section by name."""
+    _disabled_sections.add(name)
+
+
+def enable_section(name: str) -> None:
+    """Re-enable a prompt section."""
+    _disabled_sections.discard(name)
+
+
+def reset_sections() -> None:
+    """Reset all disabled sections — call at session start."""
+    _disabled_sections.clear()
+
+
+def load_custom_prompt(workdir: Path) -> str | None:
+    """Load custom prompt override from .microagent/prompt.md."""
+    path = workdir / ".microagent" / "prompt.md"
+    if path.exists():
+        try:
+            return path.read_text(encoding="utf-8").strip()
+        except OSError:
+            pass
+    return None
+
 
 def build_system_prompt(context: dict) -> str:
     """Assemble system prompt from sections at runtime.
 
     Why: prompt must reflect current state (active todos, workspace, mode, etc.)
     not static text. Empty sections omitted to save tokens.
+
+    Custom override: if .microagent/prompt.md exists, its content replaces
+    the identity section. Other sections still appended.
     """
+    # Check for custom prompt override
+    workdir = context.get("workdir", ".")
+    custom = load_custom_prompt(Path(workdir)) if workdir else None
+
     sections = []
     for key, value in PROMPT_SECTIONS:
+        if key in _disabled_sections:
+            continue
+        # Replace identity with custom prompt if available
+        if key == "identity" and custom:
+            sections.append(custom)
+            continue
         if callable(value):
             content = value(context)
         else:

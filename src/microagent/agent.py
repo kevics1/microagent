@@ -47,8 +47,14 @@ from microagent.worktree import (
     WT_CREATE_SCHEMA, WT_REMOVE_SCHEMA, WT_LIST_SCHEMA, WT_KEEP_SCHEMA,
     build_worktree_handlers,
 )
+from microagent.session import (
+    SESSION_SAVE_SCHEMA, SESSION_LIST_SCHEMA,
+    build_session_handlers, generate_session_id, load_session,
+)
+from microagent.tokens import TOKEN_STATS_SCHEMA, TokenTracker, build_token_handlers
+from microagent.permissions import PermissionManager
 from microagent.modes import PLAN, ACT, is_read_only_command
-from microagent.prompt import build_system_prompt
+from microagent.prompt import build_system_prompt, reset_sections
 from microagent.recovery import RecoveryState, call_llm_with_recovery
 from microagent.stream import collect_stream
 from microagent.subagent import SUBAGENT_SPAWN_SCHEMA, build_subagent_handler
@@ -62,6 +68,44 @@ from microagent.tasks import (
 from microagent.todo import todo_reminder, todo_write_handler, TODO_TOOL_SCHEMA, todo_read, format_todos
 from microagent.tools import TOOLS, build_tool_handlers
 from microagent.ui import PlainUI, RichUI, create_ui
+
+# ── Shared tool schema list (single source of truth) ──
+
+EXTENDED_TOOL_SCHEMAS = [
+    TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA,
+    SUBAGENT_SPAWN_SCHEMA, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA,
+    BG_LIST_SCHEMA, BG_KILL_SCHEMA,
+    TASK_CREATE_SCHEMA, TASK_LIST_SCHEMA, TASK_CLAIM_SCHEMA, TASK_COMPLETE_SCHEMA,
+    MCP_CONNECT_SCHEMA, MCP_DISCONNECT_SCHEMA, MCP_LIST_SCHEMA,
+    TEAM_SEND_SCHEMA, TEAM_RECEIVE_SCHEMA, TEAM_LIST_SCHEMA,
+    AUTO_START_SCHEMA, AUTO_STOP_SCHEMA, AUTO_STATUS_SCHEMA,
+    WT_CREATE_SCHEMA, WT_REMOVE_SCHEMA, WT_LIST_SCHEMA, WT_KEEP_SCHEMA,
+    SESSION_SAVE_SCHEMA, SESSION_LIST_SCHEMA, TOKEN_STATS_SCHEMA,
+]
+
+ALL_TOOL_SCHEMAS = TOOLS + EXTENDED_TOOL_SCHEMAS
+
+
+def _register_all_handlers(
+    handlers: dict, client: OpenAI, model: str, workdir: Path,
+    messages: list[dict], session_id: str, tracker: TokenTracker,
+) -> None:
+    """Register all tool handlers (eliminates duplication between run_session and main)."""
+    handlers["todo_write"] = todo_write_handler
+    handlers.update(build_memory_handlers(workdir))
+    handlers.update(build_subagent_handler(client, model, workdir))
+    handlers.update(build_skill_handlers(workdir))
+    handlers.update(build_bg_handlers())
+    handlers.update(build_task_handlers(workdir))
+    handlers.update(build_mcp_handlers(workdir))
+    # Layer 5: Multi-Agent
+    _bus = MessageBus(workdir / ".microagent" / "maildir")
+    _proto = ProtocolState()
+    handlers.update(build_team_handlers(_bus, "lead", _proto))
+    handlers.update(build_worktree_handlers(workdir))
+    handlers.update(build_auto_handlers(workdir, lambda tid, subj: f"[auto] {subj} done"))
+    handlers.update(build_session_handlers(workdir, messages, session_id))
+    handlers.update(build_token_handlers(tracker))
 
 MAX_TURNS = 30
 MAX_OUTPUT = 10000
@@ -105,6 +149,8 @@ def agent_loop(
     recovery_state: RecoveryState | None = None,
     mode: str = ACT,
     workdir: str = ".",
+    tracker: TokenTracker | None = None,
+    perm_manager: PermissionManager | None = None,
 ) -> None:
     """Core loop: LLM call → check tool_calls → execute → append → continue."""
     if ui is None:
@@ -152,9 +198,13 @@ def agent_loop(
         )
 
         # 2. Collect response
-        tool_calls, text_content = collect_stream(stream, on_token=ui.stream_token)
+        tool_calls, text_content, usage = collect_stream(stream, on_token=ui.stream_token)
         if text_content:
             ui.stream_end()
+
+        # 2b. Track token usage
+        if tracker and usage:
+            tracker.update(usage.get("input_tokens", 0), usage.get("output_tokens", 0))
 
         # 3. Append assistant message
         assistant_msg = {"role": "assistant", "content": text_content if text_content else None}
@@ -167,8 +217,9 @@ def agent_loop(
             hooks.trigger(STOP)
             return
 
-        # 5. Execute tool_calls
-        for tc in tool_calls:
+        # 5. Execute tool_calls (concurrent for multiple calls)
+        def _execute_single(tc: dict) -> tuple[str, str, str, str]:
+            """Execute one tool_call. Returns (tool_call_id, fn_name, result_str, status)."""
             fn_name = tc["function"]["name"]
             fn_args_str = tc["function"]["arguments"]
             tool_call_id = tc["id"]
@@ -181,26 +232,20 @@ def agent_loop(
             # Plan mode: block write_file and mutating commands
             if mode == PLAN:
                 if fn_name == "write_file":
-                    result = f"⛔ BLOCKED: write_file not allowed in plan mode. Switch to act mode with /act"
-                    ui.tool_call(fn_name, fn_args)
-                    ui.tool_result(result)
-                    messages.append({"role": "tool", "tool_call_id": tool_call_id, "content": result})
-                    continue
+                    return tool_call_id, fn_name, "⛔ BLOCKED: write_file not allowed in plan mode. Switch to act mode with /act", "blocked", fn_args
                 if fn_name == "run_command" and not is_read_only_command(fn_args.get("command", "")):
-                    result = f"⛔ BLOCKED: mutating command not allowed in plan mode. Switch to act mode with /act"
-                    ui.tool_call(fn_name, fn_args)
-                    ui.tool_result(result)
-                    messages.append({"role": "tool", "tool_call_id": tool_call_id, "content": result})
-                    continue
+                    return tool_call_id, fn_name, "⛔ BLOCKED: mutating command not allowed in plan mode. Switch to act mode with /act", "blocked", fn_args
+
+            # Interactive permission check
+            if perm_manager and not perm_manager.is_allowed(fn_name, fn_args):
+                decision = perm_manager.confirm(fn_name, fn_args)
+                if decision == "no":
+                    return tool_call_id, fn_name, f"⛔ Permission denied: {fn_name}", "blocked", fn_args
 
             # PreToolUse hook
             hook_result = hooks.trigger(PRE_TOOL_USE, tool_name=fn_name, tool_args=fn_args)
             if hook_result and hook_result.blocked:
-                result = hook_result.block_message
-                ui.tool_call(fn_name, fn_args)
-                ui.tool_result(f"BLOCKED: {result}")
-                messages.append({"role": "tool", "tool_call_id": tool_call_id, "content": result})
-                continue
+                return tool_call_id, fn_name, f"BLOCKED: {hook_result.block_message}", "blocked", fn_args
 
             ui.tool_call(fn_name, fn_args)
 
@@ -221,8 +266,25 @@ def agent_loop(
             if len(result) > MAX_OUTPUT:
                 result = result[:MAX_OUTPUT] + f"\n... (truncated, {len(result)} chars total)"
 
-            ui.tool_result(result)
+            return tool_call_id, fn_name, result, "ok", fn_args
 
+        # Run tool_calls concurrently
+        if len(tool_calls) == 1:
+            # Single call — no thread overhead
+            results = [_execute_single(tool_calls[0])]
+        else:
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            with ThreadPoolExecutor(max_workers=min(len(tool_calls), 4)) as pool:
+                futures = {pool.submit(_execute_single, tc): tc for tc in tool_calls}
+                results = []
+                for future in as_completed(futures):
+                    results.append(future.result())
+            # Sort by tool_call_id to maintain deterministic order
+            results.sort(key=lambda r: r[0])
+
+        # Append all results
+        for tool_call_id, fn_name, result, status, fn_args in results:
+            ui.tool_result(result)
             hooks.trigger(POST_TOOL_USE, tool_name=fn_name, tool_args=fn_args, tool_result=result)
             messages.append({"role": "tool", "tool_call_id": tool_call_id, "content": result})
 
@@ -301,27 +363,18 @@ def _handle_bg_list() -> str:
 
 def run_session(client: OpenAI, model: str, workdir: Path, ui: PlainUI | RichUI) -> None:
     """Run an interactive session with mode switching."""
-    handlers = build_tool_handlers(workdir)
-    handlers["todo_write"] = todo_write_handler
-    handlers.update(build_memory_handlers(workdir))
-    handlers.update(build_subagent_handler(client, model, workdir))
-    handlers.update(build_skill_handlers(workdir))
-    handlers.update(build_bg_handlers())
-    handlers.update(build_task_handlers(workdir))
-    handlers.update(build_mcp_handlers(workdir))
-    # Layer 5: Multi-Agent
-    _bus = MessageBus(workdir / ".microagent" / "maildir")
-    _proto = ProtocolState()
-    handlers.update(build_team_handlers(_bus, "lead", _proto))
-    handlers.update(build_worktree_handlers(workdir))
-    # autonomous handlers need execute_fn — stub for now, real impl needs client/model
-    handlers.update(build_auto_handlers(workdir, lambda tid, subj: f"[auto] {subj} done"))
-    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA, BG_LIST_SCHEMA, BG_KILL_SCHEMA, TASK_CREATE_SCHEMA, TASK_LIST_SCHEMA, TASK_CLAIM_SCHEMA, TASK_COMPLETE_SCHEMA, MCP_CONNECT_SCHEMA, MCP_DISCONNECT_SCHEMA, MCP_LIST_SCHEMA, TEAM_SEND_SCHEMA, TEAM_RECEIVE_SCHEMA, TEAM_LIST_SCHEMA, AUTO_START_SCHEMA, AUTO_STOP_SCHEMA, AUTO_STATUS_SCHEMA, WT_CREATE_SCHEMA, WT_REMOVE_SCHEMA, WT_LIST_SCHEMA, WT_KEEP_SCHEMA]
-
+    reset_sections()
     mode = ACT
     messages = [
         {"role": "system", "content": build_system_prompt({"workdir": str(workdir), "mode": mode, "memories": ""})},
     ]
+
+    handlers = build_tool_handlers(workdir)
+    session_id = generate_session_id()
+    tracker = TokenTracker(model=model)
+    perm_manager = PermissionManager(workdir, ui=ui)
+    _register_all_handlers(handlers, client, model, workdir, messages, session_id, tracker)
+    all_tools = ALL_TOOL_SCHEMAS
 
     while True:
         user_input = ui.prompt_input()
@@ -346,7 +399,7 @@ def run_session(client: OpenAI, model: str, workdir: Path, ui: PlainUI | RichUI)
         hooks = create_default_hooks()
         hooks.trigger(USER_PROMPT_SUBMIT, user_input=user_input)
         messages.append({"role": "user", "content": user_input})
-        agent_loop(client, model, messages, all_tools, handlers, ui=ui, hooks=hooks, mode=mode, workdir=str(workdir))
+        agent_loop(client, model, messages, all_tools, handlers, ui=ui, hooks=hooks, mode=mode, workdir=str(workdir), tracker=tracker, perm_manager=perm_manager)
 
     ui.done()
 
@@ -360,7 +413,15 @@ def main():
     default_model = os.environ.get("DEFAULT_MODEL", "gpt-4o-mini")
     parser.add_argument("--model", "-m", default=default_model, help=f"Model name (default: {default_model})")
     parser.add_argument("--plan", action="store_true", help="Start in plan mode (read-only)")
+    parser.add_argument("--resume", "-r", default=None, help="Resume session ID")
+    parser.add_argument("--version", "-V", action="store_true", help="Show version and exit")
+    parser.add_argument("--verbose", "-v", action="store_true", help="Verbose output (show tool args, timing)")
     args = parser.parse_args()
+
+    if args.version:
+        from microagent import __version__
+        print(f"MicroAgent {__version__}")
+        sys.exit(0)
 
     workdir = Path(args.dir).resolve()
     if not workdir.exists():
@@ -371,27 +432,36 @@ def main():
     client = OpenAI()
 
     handlers = build_tool_handlers(workdir)
-    handlers["todo_write"] = todo_write_handler
-    handlers.update(build_memory_handlers(workdir))
-    handlers.update(build_subagent_handler(client, args.model, workdir))
-    handlers.update(build_skill_handlers(workdir))
-    handlers.update(build_bg_handlers())
-    handlers.update(build_task_handlers(workdir))
-    handlers.update(build_mcp_handlers(workdir))
-    # Layer 5: Multi-Agent
-    _bus = MessageBus(workdir / ".microagent" / "maildir")
-    _proto = ProtocolState()
-    handlers.update(build_team_handlers(_bus, "lead", _proto))
-    handlers.update(build_worktree_handlers(workdir))
-    # autonomous handlers need execute_fn — stub for now, real impl needs client/model
-    handlers.update(build_auto_handlers(workdir, lambda tid, subj: f"[auto] {subj} done"))
-    all_tools = TOOLS + [TODO_TOOL_SCHEMA, MEMORY_WRITE_SCHEMA, MEMORY_READ_SCHEMA, SUBAGENT_SPAWN_SCHEMA, SKILL_LIST_SCHEMA, SKILL_LOAD_SCHEMA, BG_LIST_SCHEMA, BG_KILL_SCHEMA, TASK_CREATE_SCHEMA, TASK_LIST_SCHEMA, TASK_CLAIM_SCHEMA, TASK_COMPLETE_SCHEMA, MCP_CONNECT_SCHEMA, MCP_DISCONNECT_SCHEMA, MCP_LIST_SCHEMA, TEAM_SEND_SCHEMA, TEAM_RECEIVE_SCHEMA, TEAM_LIST_SCHEMA, AUTO_START_SCHEMA, AUTO_STOP_SCHEMA, AUTO_STATUS_SCHEMA, WT_CREATE_SCHEMA, WT_REMOVE_SCHEMA, WT_LIST_SCHEMA, WT_KEEP_SCHEMA]
+    session_id = generate_session_id()
+    messages = []  # will be populated below
+    tracker = TokenTracker(model=args.model)
+    perm_manager = PermissionManager(workdir, ui=ui)
+    # In task mode (-t), pre-allow dangerous tools (no stdin for interactive confirm)
+    if args.task:
+        for tool in ("write_file", "run_command"):
+            perm_manager.allow_tool(tool)
+    _register_all_handlers(handlers, client, args.model, workdir, messages, session_id, tracker)
+    all_tools = ALL_TOOL_SCHEMAS
 
+    reset_sections()
     initial_mode = PLAN if args.plan else ACT
 
     # Auto-connect MCP servers from .microagent/mcp.json
     for r in auto_connect_mcp_servers(workdir):
         ui.error(r)
+
+    # --resume: load previous session (only non-system messages)
+    if args.resume:
+        loaded = load_session(workdir, args.resume)
+        if loaded is None:
+            ui.error(f"Session '{args.resume}' not found")
+            sys.exit(1)
+        # Keep only user/assistant/tool messages (system always rebuilt fresh)
+        for m in loaded:
+            if m.get("role") != "system":
+                messages.append(m)
+        session_id = args.resume
+        ui.error(f"Resumed session: {session_id} ({len(messages)} messages)")
 
     if args.task:
         if args.task.lstrip().startswith("/"):
@@ -402,14 +472,16 @@ def main():
         mem_ctx = load_relevant_memories(workdir, args.task, client, args.model)
         system_content = build_system_prompt({"workdir": str(workdir), "mode": initial_mode, "memories": mem_ctx})
         ui.header(str(workdir), args.task, args.model)
-        messages = [
-            {"role": "system", "content": system_content},
-            {"role": "user", "content": args.task},
-        ]
-        agent_loop(client, args.model, messages, all_tools, handlers, ui=ui, mode=initial_mode, workdir=str(workdir))
+        # Insert system at front, then restored context, then new user task
+        messages.insert(0, {"role": "system", "content": system_content})
+        messages.append({"role": "user", "content": args.task})
+        agent_loop(client, args.model, messages, all_tools, handlers, ui=ui, mode=initial_mode, workdir=str(workdir), tracker=tracker, perm_manager=perm_manager)
         # Extract memories after session
         extract_memories(workdir, messages, client, args.model)
         consolidate_memories(workdir, client, args.model)
+        # Print token usage summary
+        if tracker.request_count > 0:
+            ui.error(f"📊 {tracker.summary()}")
         ui.done()
     else:
         ui.header(str(workdir), "(interactive)", args.model)

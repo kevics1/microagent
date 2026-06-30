@@ -25,6 +25,7 @@ from microagent.ui import PlainUI
 # No todo_write, no memory tools, no subagent spawn
 SUBAGENT_TOOLS = TOOLS  # Same 5 tools, but we filter at dispatch
 MAX_SUBAGENT_TURNS = 15
+MAX_SPAWN_DEPTH = 2  # 0=top, 1=subagent, 2=sub-subagent (blocked)
 
 
 def _extract_final_text(messages: list[dict]) -> str:
@@ -41,12 +42,27 @@ def spawn_subagent(
     model: str,
     workdir: Path,
     mode: str = "act",
+    depth: int = 0,
 ) -> str:
     """Spawn a subagent with fresh context to handle an isolated sub-task.
 
     Returns conclusion text only. No intermediate steps leaked.
     """
+    if depth >= MAX_SPAWN_DEPTH:
+        return f"Error: subagent spawn depth limit reached ({MAX_SPAWN_DEPTH}). Cannot spawn nested subagent."
+
     handlers = build_tool_handlers(workdir)
+
+    # If subagent tries to spawn, block it at depth limit
+    if depth + 1 < MAX_SPAWN_DEPTH:
+        handlers["subagent_spawn"] = lambda **kwargs: spawn_subagent(
+            kwargs.get("task", ""), client, model, workdir, depth=depth + 1
+        )
+    else:
+        handlers["subagent_spawn"] = lambda **kwargs: (
+            f"Error: maximum subagent depth ({MAX_SPAWN_DEPTH}) reached. "
+            "Complete your task without spawning further subagents."
+        )
 
     # Fresh messages — no parent leakage
     messages = [
@@ -78,13 +94,14 @@ def spawn_subagent(
             compact_fn=compact_fn, ui=PlainUI(),
         )
 
-        # Collect response
-        response, tool_calls = collect_stream(stream)
+        # Collect response (returns 3-tuple since P1-5)
+        tool_calls, text_content, _usage = collect_stream(stream)
 
-        if response:
-            messages.append({"role": "assistant", "content": response, "tool_calls": tool_calls or []})
-        elif tool_calls:
-            messages.append({"role": "assistant", "content": None, "tool_calls": tool_calls})
+        if text_content or tool_calls:
+            assistant_msg = {"role": "assistant", "content": text_content if text_content else None}
+            if tool_calls:
+                assistant_msg["tool_calls"] = tool_calls
+            messages.append(assistant_msg)
 
         if not tool_calls:
             # No more tool calls — subagent done
@@ -105,7 +122,7 @@ def spawn_subagent(
                 result = f"Error: unknown tool '{fn_name}'"
             else:
                 try:
-                    result = handler(fn_args)
+                    result = handler(**fn_args)
                 except Exception as e:
                     result = f"Error: {e}"
 
@@ -142,6 +159,6 @@ def build_subagent_handler(client: OpenAI, model: str, workdir: Path) -> dict:
     """Build subagent handler with client/model/workdir closure."""
     return {
         "subagent_spawn": lambda **kwargs: spawn_subagent(
-            kwargs.get("task", ""), client, model, workdir
+            kwargs.get("task", ""), client, model, workdir, depth=0
         ),
     }

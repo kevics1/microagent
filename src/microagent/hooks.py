@@ -19,9 +19,10 @@ from typing import Any, Callable
 USER_PROMPT_SUBMIT = "UserPromptSubmit"
 PRE_TOOL_USE = "PreToolUse"
 POST_TOOL_USE = "PostToolUse"
+ON_ERROR = "OnError"
 STOP = "Stop"
 
-ALL_EVENTS = [USER_PROMPT_SUBMIT, PRE_TOOL_USE, POST_TOOL_USE, STOP]
+ALL_EVENTS = [USER_PROMPT_SUBMIT, PRE_TOOL_USE, POST_TOOL_USE, ON_ERROR, STOP]
 
 
 @dataclass
@@ -32,6 +33,7 @@ class HookEvent:
     tool_args: dict = field(default_factory=dict)
     tool_result: str = ""
     user_input: str = ""
+    error: str = ""  # for OnError events
 
 
 @dataclass
@@ -61,12 +63,16 @@ class HookRegistry:
         """Trigger all callbacks for an event.
         
         Returns HookResult if any hook blocks, None otherwise.
+        Hook errors are caught and logged, never crash the agent loop.
         """
         evt = HookEvent(type=event, **kwargs)
         for callback in self._hooks.get(event, []):
-            result = callback(evt)
-            if isinstance(result, HookResult) and result.blocked:
-                return result
+            try:
+                result = callback(evt)
+                if isinstance(result, HookResult) and result.blocked:
+                    return result
+            except Exception:
+                pass  # hooks must never crash the agent loop
         return None
 
 

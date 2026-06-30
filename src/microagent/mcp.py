@@ -19,6 +19,8 @@ from typing import Callable
 # Global registry of connected MCP clients
 _mcp_clients: dict[str, MCPClient] = {}
 
+MAX_RETRIES = 2  # reconnect attempts on tool call failure
+
 
 def normalize_mcp_name(server: str, tool: str) -> str:
     """Standard naming: mcp__server__tool"""
@@ -31,6 +33,44 @@ def denormalize_mcp_name(mcp_name: str) -> tuple[str, str]:
     if len(parts) == 3 and parts[0] == "mcp":
         return parts[1], parts[2]
     return "", mcp_name
+
+
+# Fields that OpenAI Function Calling doesn't accept in JSON Schema
+_UNSUPPORTED_SCHEMA_KEYS = frozenset({
+    "$schema", "$id", "$comment", "$defs", "$dynamicRef",
+    "additionalProperties", "unevaluatedProperties",
+    "patternProperties", "propertyNames", "contains",
+    "minContains", "maxContains", "contentEncoding",
+    "contentMediaType", "if", "then", "else",
+    "dependentSchemas", "prefixItems", "unevaluatedItems",
+})
+
+
+def clean_input_schema(schema: dict, _depth: int = 0) -> dict:
+    """Remove fields from MCP inputSchema that OpenAI doesn't support.
+
+    Recursively walks the schema tree, stripping keys that cause
+    OpenAI API validation errors (e.g. additionalProperties, $schema).
+    Preserves: type, properties, items, required, enum, default,
+    description, anyOf, allOf, oneOf, const, minLength, maxLength,
+    minimum, maximum, minItems, maxItems, format.
+    """
+    if _depth > 10:
+        return schema  # safety: prevent deep recursion
+
+    cleaned = {}
+    for key, value in schema.items():
+        if key in _UNSUPPORTED_SCHEMA_KEYS:
+            continue
+        if key in ("properties",) and isinstance(value, dict):
+            cleaned[key] = {k: clean_input_schema(v, _depth + 1) for k, v in value.items()}
+        elif key in ("items",) and isinstance(value, dict):
+            cleaned[key] = clean_input_schema(value, _depth + 1)
+        elif key in ("anyOf", "allOf", "oneOf") and isinstance(value, list):
+            cleaned[key] = [clean_input_schema(s, _depth + 1) for s in value if isinstance(s, dict)]
+        else:
+            cleaned[key] = value
+    return cleaned
 
 
 class MCPClient:
@@ -110,24 +150,56 @@ class MCPClient:
             return self._call_tool(tool_name, kwargs)
         return handler
 
-    def _call_tool(self, tool_name: str, arguments: dict) -> str:
-        """Call a tool on the MCP server."""
-        result = self._send_request("tools/call", {
-            "name": tool_name,
-            "arguments": arguments,
-        })
-        if not result:
-            return f"Error: MCP tool {tool_name} returned no result"
+    def is_alive(self) -> bool:
+        """Check if server process is still running."""
+        return self._process is not None and self._process.poll() is None
 
-        # Extract text content from MCP response
-        content = result.get("content", [])
-        texts = []
-        for item in content:
-            if isinstance(item, dict) and item.get("type") == "text":
-                texts.append(item.get("text", ""))
-            elif isinstance(item, str):
-                texts.append(item)
-        return "\n".join(texts) if texts else json.dumps(result)
+    def _reconnect(self) -> bool:
+        """Attempt to reconnect to the server. Returns True on success."""
+        # Clean up old process
+        if self._process:
+            try:
+                if self._process.poll() is None:
+                    self._process.terminate()
+                    self._process.wait(timeout=2)
+            except Exception:
+                try:
+                    self._process.kill()
+                except Exception:
+                    pass
+            self._process = None
+
+        # Reconnect
+        result = self.connect()
+        return "Error" not in result
+
+    def _call_tool(self, tool_name: str, arguments: dict) -> str:
+        """Call a tool on the MCP server with auto-reconnect on failure."""
+        for attempt in range(MAX_RETRIES):
+            result = self._send_request("tools/call", {
+                "name": tool_name,
+                "arguments": arguments,
+            })
+
+            if result is not None:
+                # Extract text content from MCP response
+                content = result.get("content", [])
+                texts = []
+                for item in content:
+                    if isinstance(item, dict) and item.get("type") == "text":
+                        texts.append(item.get("text", ""))
+                    elif isinstance(item, str):
+                        texts.append(item)
+                return "\n".join(texts) if texts else json.dumps(result)
+
+            # Request failed — try reconnect if process died
+            if not self.is_alive() and self._reconnect():
+                continue  # retry after reconnect
+
+            if attempt < MAX_RETRIES - 1:
+                continue
+
+        return f"Error: MCP tool {tool_name} failed after {MAX_RETRIES} attempts (server may be down)"
 
     def _send_request(self, method: str, params: dict) -> dict | None:
         """Send JSON-RPC request to server."""
@@ -183,8 +255,9 @@ class MCPClient:
             mcp_name = normalize_mcp_name(self.name, tool_name)
             description = tool.get("description", f"MCP tool: {tool_name}")
 
-            # Convert MCP inputSchema to OpenAI format
+            # Convert MCP inputSchema to OpenAI format (clean incompatible fields)
             input_schema = tool.get("inputSchema", {"type": "object", "properties": {}})
+            input_schema = clean_input_schema(input_schema)
 
             schemas.append({
                 "type": "function",
