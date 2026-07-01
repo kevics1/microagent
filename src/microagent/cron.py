@@ -52,7 +52,6 @@ class CronScheduler:
         self._on_task = on_task
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
-        self._lock = threading.Lock()
 
     # ── Persistence ────────────────────────────────────────
 
@@ -74,7 +73,8 @@ class CronScheduler:
         """Add a cron job. Returns the job dict."""
         jobs = self._load_jobs()
         if job_id is None:
-            job_id = f"cron_{len(jobs) + 1:03d}"
+            # Use timestamp to avoid ID collision after deletions
+            job_id = f"cron_{int(time.time() * 1000) % 10_000_000:07d}"
         job = {
             "id": job_id,
             "schedule": schedule,
@@ -176,7 +176,7 @@ class CronScheduler:
         lines = []
         for j in jobs:
             status = "✅" if j.get("enabled", True) else "⏸️"
-            lines.append(f"  {status} {j['id']}: every {j['schedule']} — {j['task']}")
+            lines.append(f"  {status} {j['id']}: {j['schedule']} — {j['task']}")
         return "\n".join(lines)
 
 

@@ -107,7 +107,9 @@ class ModelFallback:
         Raises:
             The last error if all models fail.
         """
-        last_error = None
+        last_error: Exception | None = None
+        if not models:
+            raise ValueError("No models provided for fallback")
         for model in models:
             try:
                 call_kwargs["model"] = model
@@ -124,6 +126,8 @@ class ModelFallback:
                 # Timeout/connection — try next model
                 continue
         # All models exhausted
+        if last_error is None:
+            raise RuntimeError("All models failed with no error captured")
         raise last_error  # ponytail: could add retry-with-backoff here
 
 

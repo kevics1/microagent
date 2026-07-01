@@ -48,47 +48,21 @@ def section_todos() -> str:
 
 
 def section_tools_summary() -> str:
-    """Brief description of all available tools — auto-updated from registered schemas."""
-    # Tool descriptions from schema registry
+    """Brief description of all available tools — auto-generated from schemas."""
+    # Collect tool descriptions from ALL_TOOL_SCHEMAS (dynamic, single source of truth)
+    from microagent.agent import ALL_TOOL_SCHEMAS
     from microagent.mcp import get_all_mcp_schemas
-    tool_descriptions = [
-        "- read_file: Read file content with line numbers",
-        "- write_file: Write content to file (overwrites)",
-        "- list_directory: List files and directories",
-        "- search_files: Search with regex in files",
-        "- run_command: Run shell command (slow commands auto-run in background)",
-        "- todo_write: Update task plan (replaces entire list)",
-        "- memory_write: Save durable fact to memory for future sessions",
-        "- memory_read: Read memory files or list all memories",
-        "- subagent_spawn: Spawn isolated subagent for a sub-task (returns conclusion only)",
-        "- skill_list: List available skills",
-        "- skill_load: Load full skill content on demand",
-        "- bg_list: List running background tasks",
-        "- bg_kill: Cancel a background task",
-        "- task_create: Create a persistent task with optional dependencies",
-        "- task_list: List all tasks with status",
-        "- task_claim: Claim a pending task (set in_progress)",
-        "- task_complete: Mark an in_progress task as completed",
-        "- mcp_connect: Connect to an MCP server for external tools",
-        "- mcp_disconnect: Disconnect from an MCP server",
-        "- mcp_list: List connected MCP servers",
-        "- team_send: Send message to a teammate",
-        "- team_receive: Check inbox for messages",
-        "- team_list: List teammate inboxes",
-        "- auto_start: Start autonomous agent (auto-claims tasks)",
-        "- auto_stop: Stop autonomous agent",
-        "- auto_status: Show autonomous agents status",
-        "- wt_create: Create isolated git worktree",
-        "- wt_remove: Remove worktree",
-        "- wt_list: List worktrees",
-        "- wt_keep: Keep worktree for review",
-        "- session_save: Save current conversation for later resume",
-        "- session_list: List saved sessions",
-        "- token_stats: Show token usage and cost estimate",
-    ]
+
+    tool_descriptions = []
+    for schema in ALL_TOOL_SCHEMAS:
+        fn = schema.get("function", {})
+        name = fn.get("name", "")
+        desc = fn.get("description", "")[:80]
+        if name:
+            tool_descriptions.append(f"- {name}: {desc}")
+
     # Add MCP tools dynamically
-    mcp_schemas = get_all_mcp_schemas()
-    for schema in mcp_schemas:
+    for schema in get_all_mcp_schemas():
         fn = schema.get("function", {})
         name = fn.get("name", "")
         desc = fn.get("description", "")[:60]

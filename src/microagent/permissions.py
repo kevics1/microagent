@@ -49,7 +49,7 @@ class PermissionManager:
     def is_allowed(self, tool_name: str, args: dict) -> bool:
         """Check if tool call is pre-approved (no prompt needed)."""
         # Read operations always allowed
-        if tool_name in ("read_file", "list_directory", "search_files"):
+        if tool_name in ("read_file", "list_directory", "search_files", "glob_files", "edit_file"):
             return True
 
         # Session/persistent allow

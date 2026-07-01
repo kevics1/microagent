@@ -236,8 +236,8 @@ def agent_loop(
             return
 
         # 5. Execute tool_calls (concurrent for multiple calls)
-        def _execute_single(tc: dict) -> tuple[str, str, str, str]:
-            """Execute one tool_call. Returns (tool_call_id, fn_name, result_str, status)."""
+        def _execute_single(tc: dict) -> tuple[str, str, str, str, dict]:
+            """Execute one tool_call. Returns (tool_call_id, fn_name, result_str, status, fn_args)."""
             fn_name = tc["function"]["name"]
             fn_args_str = tc["function"]["arguments"]
             tool_call_id = tc["id"]
